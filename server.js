@@ -87,7 +87,7 @@ async function fetchCardJa(id) {
   const dex = (ja.dexId || [])[0], suffix = (String(ja.name).match(/(ex|EX|GX|VMAX|VSTAR|V|BREAK)$/) || [''])[0];
   const [fr, en] = dex ? await Promise.all([dexName('fr', dex), dexName('en', dex)]) : [null, null];
   return { id: ja.id, lang: 'ja', name: fr ? `${fr}${suffix ? ' ' + suffix : ''}` : ja.name, nameJa: ja.name, nameEn: en ? `${en}${suffix ? ' ' + suffix : ''}` : null,
-    localId: ja.localId, rarity: ja.rarity || '', image: ja.image || null, setName: ja.set?.name || '', setTotal: ja.set?.cardCount?.official || null,
+    localId: ja.localId, rarity: ja.rarity || '', image: (await liveImage(ja.image)) || await pokecardexImage(ja.set?.id, ja.localId, null, 'ja'), setName: ja.set?.name || '', setTotal: ja.set?.cardCount?.official || null,
     variants: ja.variants || null, cm: ja.pricing?.cardmarket || null };
 }
 async function fetchCard(id, lang = 'fr') {
@@ -108,11 +108,14 @@ const liveImage = async (base) => (base && (process.env.IMAGE_CHECK === 'off' ||
 // Pokécardex a ses propres sigles (Légendes Brillantes = SLE, pas SLG), relevés sur sa page des séries (son site bloque les serveurs).
 // shortcut: liste figée dans pcdx-sets.json, à compléter si une nouvelle extension manque d'images.
 const PCDX_SETS = new Map(Object.entries(JSON.parse(fs.readFileSync(path.join(__dirname, 'pcdx-sets.json'), 'utf8'))));
-async function pokecardexImage(setId, localId, setName) {
+async function pokecardexImage(setId, localId, setName, lang = 'fr') {
   if (!setId || !localId) return null;
+  const nums = new Set([localId, localId.replace(/^0+(?=\d)/, ''), localId.replace(/^[A-Z]+0*(?=\d)/i, '')]);
+  // Japonaises : sets_jp/<identifiant TCGdex en majuscules>/<n>.jpg (SV2a → SV2A).
+  if (lang === 'ja') { for (const n of nums) { const u = `${PCDX}/sets_jp/${encodeURIComponent(setId.toUpperCase())}/${encodeURIComponent(n)}.jpg?class=hd`; if (await headOk(u)) return u; } return null; }
   const st = await cached('abbr:' + setId, () => tcg('/fr/sets/' + encodeURIComponent(setId)).catch(() => ({})));
   const codes = new Set([PCDX_SETS.get(norm(setName || st.name || '')), st.abbreviation?.official, st.tcgOnline].filter((x) => x && /^[\w-]+$/.test(x)));
-  for (const abbr of codes) for (const n of new Set([localId, localId.replace(/^0+(?=\d)/, ''), localId.replace(/^[A-Z]+0*(?=\d)/i, '')])) {
+  for (const abbr of codes) for (const n of nums) {
     const u = `${PCDX}/sets/${abbr}/FR/${encodeURIComponent(n)}.jpg?class=hd`;
     if (await headOk(u)) return u;
   }

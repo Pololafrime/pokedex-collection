@@ -1,0 +1,84 @@
+# Ma collection Pokémon
+
+Ta collection de cartes (en français), avec la cote Cardmarket actualisée automatiquement, tes favoris, et des liens Leboncoin / Vinted plafonnés à un pourcentage de la cote. Aucune dépendance : il suffit de Node.js 18 ou plus récent.
+
+- Prix : API gratuite TCGdex (cote Cardmarket en €, actualisée chaque jour par Cardmarket). Le serveur relit les prix toutes les 12 h et garde un point d'historique par jour.
+- Données : un seul fichier `data.json` à côté de `server.js`. **Sauvegarde-le.**
+- Accès protégé par mot de passe (le nom d'utilisateur n'a pas d'importance).
+
+## Tester en local
+
+```bash
+APP_PASSWORD=monmotdepasse node server.js
+# puis ouvre http://127.0.0.1:3000
+node test.js   # auto-test
+```
+
+## Installer sur le VPS (Debian/Ubuntu)
+
+```bash
+# 1. Node.js (si absent)
+curl -fsSL https://deb.nodesource.com/setup_22.x | sudo bash - && sudo apt install -y nodejs
+
+# 2. Récupérer le code (dépôt GitHub)
+cd /opt && sudo git clone https://github.com/Pololafrime/pokedex-collection.git
+# Déjà installé avant ? Garde tes données : sudo cp /opt/ANCIEN-DOSSIER/data.json /opt/pokedex-collection/
+
+# 3. Service systemd
+sudo tee /etc/systemd/system/pokedex.service >/dev/null <<'EOF'
+[Unit]
+Description=Collection Pokemon
+After=network.target
+
+[Service]
+WorkingDirectory=/opt/pokedex-collection
+ExecStart=/usr/bin/node server.js
+Environment=APP_PASSWORD=CHANGE-MOI-mot-de-passe-long
+Environment=PORT=3000
+Restart=always
+User=www-data
+
+[Install]
+WantedBy=multi-user.target
+EOF
+sudo chown -R www-data /opt/pokedex-collection
+sudo systemctl enable --now pokedex
+```
+
+Mises à jour ensuite : bouton « Mettre à jour l'appli » dans la page (git pull + redémarrage automatique par systemd).
+
+Le serveur n'écoute que sur `127.0.0.1` : on l'expose en HTTPS via nginx (indispensable, sinon le mot de passe circule en clair).
+
+```bash
+sudo apt install -y nginx certbot python3-certbot-nginx
+sudo tee /etc/nginx/sites-available/pokedex >/dev/null <<'EOF'
+server {
+  server_name pokemon.mondomaine.fr;
+  location / { proxy_pass http://127.0.0.1:3000; proxy_set_header Host $host; }
+}
+EOF
+sudo ln -s /etc/nginx/sites-available/pokedex /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx -d pokemon.mondomaine.fr
+```
+
+## Variables
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `APP_PASSWORD` | (obligatoire, ou fichier `.password`) | Mot de passe d'accès |
+| `PORT` / `HOST` | `3000` / `127.0.0.1` | Écoute |
+| `REFRESH_HOURS` | `12` | Fréquence d'actualisation des prix |
+| `DATA_FILE` | `./data.json` | Emplacement des données |
+
+## Bons plans (Leboncoin / Vinted)
+
+Ces sites bloquent les robots : l'appli ne les interroge pas elle-même.
+- **Onglet Favoris** : un clic ouvre la recherche Leboncoin ou Vinted, avec un prix max fixé à X % de la cote.
+- **Onglet Annonces** : Claude scanne tes favoris (liste sur `/api/watchlist`) et envoie les annonces trouvées sur `/api/deals`. Elles sont fusionnées par URL, avec l'écart par rapport à la cote (moyenne 30 j) et les baisses de prix ; une annonce absente des scans depuis 3 jours disparaît. Envoi manuel possible :
+
+```bash
+curl -u moi:MOTDEPASSE -H 'Content-Type: application/json' \
+  -d '{"deals":[{"title":"Dracaufeu VMAX 136/189","price":70,"url":"https://www.vinted.fr/items/…","site":"Vinted","cardKey":"swsh3-136"}]}' \
+  https://pokemon.mondomaine.fr/api/deals
+```

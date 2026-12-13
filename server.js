@@ -1,0 +1,250 @@
+// Collection Pokémon — serveur sans dépendance (Node 18+).
+// Prix : API TCGdex (Cardmarket, EUR). Données : data.json à côté de ce fichier.
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const PORT = +process.env.PORT || 3000;
+const HOST = process.env.HOST || '127.0.0.1';
+const PW_FILE = path.join(__dirname, '.password');
+const PASSWORD = process.env.APP_PASSWORD || (fs.existsSync(PW_FILE) ? fs.readFileSync(PW_FILE, 'utf8').trim() : '');
+const API = process.env.TCGDEX_API || 'https://api.tcgdex.net/v2';
+const DATA = process.env.DATA_FILE || path.join(__dirname, 'data.json');
+const REFRESH_HOURS = Math.min(+process.env.REFRESH_HOURS || 12, 500); // setInterval déborde au-delà de ~596 h
+const DEAL_TTL_DAYS = +process.env.DEAL_TTL_DAYS || 3; // annonce absente des scans depuis N jours = vendue/retirée
+
+// ---------- stockage ----------
+let db = { cards: {}, deals: [], hidden: [], lastRefresh: null };
+try { db = { ...db, ...JSON.parse(fs.readFileSync(DATA, 'utf8')) }; } catch (e) {
+  if (e.code !== 'ENOENT') { console.error('data.json illisible, arrêt pour ne rien écraser :', e.message); process.exit(1); }
+}
+function save() {
+  const tmp = DATA + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(db, null, 1));
+  fs.renameSync(tmp, DATA); // écriture atomique : pas de fichier à moitié écrit en cas de crash
+}
+
+// ---------- prix ----------
+const tcg = async (p) => {
+  const r = await fetch(API + p, { headers: { 'User-Agent': 'pokedex-collection' } });
+  if (!r.ok) throw new Error(`TCGdex ${r.status} sur ${p}`);
+  return r.json();
+};
+
+// Cardmarket : champs sans suffixe = carte normale (ou holo pour une rare holo), suffixe "-holo" = reverse.
+// Prix de référence = moyenne des ventes 30 j (moins instable que la tendance).
+function pickPrice(cm, variant = 'normal') {
+  if (!cm) return null;
+  const s = variant === 'reverse' ? '-holo' : '';
+  const g = (k) => cm[k + s] ?? null;
+  const ref = g('avg30') ?? g('trend') ?? g('avg');
+  if (ref == null) return null;
+  return { ref, trend: g('trend'), avg30: g('avg30'), avg7: g('avg7'), low: g('low'), updated: cm.updated || null };
+}
+
+// Les cartes FR partagent l'id (et le produit Cardmarket) des EN : repli sur /en si le FR n'a pas de prix ou d'image.
+const enCache = new Map(); // shortcut: cache en mémoire, vidé au redémarrage — suffisant pour une collection perso
+async function enCard(id) {
+  if (!enCache.has(id)) enCache.set(id, tcg('/en/cards/' + encodeURIComponent(id)).catch(() => null));
+  return enCache.get(id);
+}
+async function fetchCard(id) {
+  const fr = await tcg('/fr/cards/' + encodeURIComponent(id));
+  const en = !fr.pricing?.cardmarket || !fr.image ? await enCard(id) : null;
+  return {
+    id: fr.id, name: fr.name, localId: fr.localId, rarity: fr.rarity || '',
+    image: fr.image || en?.image || null, setName: fr.set?.name || '', setTotal: fr.set?.cardCount?.official || null,
+    variants: fr.variants || en?.variants || null, cm: fr.pricing?.cardmarket || en?.pricing?.cardmarket || null,
+  };
+}
+
+function applyPrice(card, price) {
+  card.price = price;
+  if (!price) return;
+  const day = new Date().toLocaleDateString('sv'); // AAAA-MM-JJ local
+  card.history = (card.history || []).filter((h) => h[0] !== day);
+  card.history.push([day, price.ref]);
+  card.history = card.history.slice(-180);
+}
+
+let refreshing = false;
+async function refreshAll() {
+  if (refreshing) return;
+  refreshing = true;
+  try {
+    for (const card of Object.values(db.cards)) {
+      try {
+        const f = await fetchCard(card.id);
+        applyPrice(card, pickPrice(f.cm, card.variant));
+        card.image = f.image || card.image; card.variants = f.variants || card.variants;
+      } catch (e) { console.warn('prix', card.key || card.id, e.message); }
+      await new Promise((r) => setTimeout(r, 300)); // reste poli avec l'API gratuite
+    }
+    db.lastRefresh = new Date().toISOString();
+    save();
+  } finally { refreshing = false; }
+}
+
+// ---------- annonces ----------
+const httpsUrl = (u) => typeof u === 'string' && /^https:\/\//.test(u) ? u.slice(0, 600) : null;
+function mergeDeals(list, now = Date.now()) {
+  const byUrl = new Map(db.deals.map((d) => [d.url, d]));
+  let added = 0;
+  for (const d of list) {
+    if (db.hidden.includes(d.url)) continue;
+    const old = byUrl.get(d.url);
+    if (old) {
+      if (d.price < old.price) old.prevPrice = old.price; // baisse de prix
+      Object.assign(old, { ...d, firstSeen: old.firstSeen, prevPrice: old.prevPrice, lastSeen: new Date(now).toISOString() });
+    } else {
+      byUrl.set(d.url, { ...d, firstSeen: new Date(now).toISOString(), lastSeen: new Date(now).toISOString() });
+      added++;
+    }
+  }
+  const limit = now - DEAL_TTL_DAYS * 864e5;
+  db.deals = [...byUrl.values()].filter((d) => Date.parse(d.lastSeen) >= limit).slice(-1000);
+  return added;
+}
+
+// ---------- HTTP ----------
+const send = (res, code, body, type = 'application/json; charset=utf-8') => {
+  res.writeHead(code, { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff' });
+  res.end(type.startsWith('application/json') ? JSON.stringify(body) : body);
+};
+const readBody = (req) => new Promise((ok, ko) => {
+  let s = '';
+  req.on('data', (c) => { s += c; if (s.length > 2e6) { ko(new Error('trop gros')); req.destroy(); } });
+  req.on('end', () => { try { ok(s ? JSON.parse(s) : {}); } catch { ko(new Error('JSON invalide')); } });
+});
+const authOk = (req) => {
+  const [, b64] = (req.headers.authorization || '').split(' ');
+  const pass = Buffer.from(b64 || '', 'base64').toString().split(':').slice(1).join(':');
+  const a = crypto.createHash('sha256').update(pass).digest();
+  const b = crypto.createHash('sha256').update(PASSWORD).digest();
+  return crypto.timingSafeEqual(a, b);
+};
+const num = (v) => (v === '' || v == null ? null : Number.isFinite(+v) ? +v : undefined);
+const git = (args) => new Promise((ok, ko) => require('child_process').execFile('git', args, { cwd: __dirname, timeout: 60000 },
+  (err, stdout, stderr) => err ? ko(new Error((stderr || err.message).trim().slice(0, 500))) : ok(stdout.trim())));
+const keyOf =(id, variant) => variant === 'reverse' ? id + '@reverse' : id;
+
+const INDEX = path.join(__dirname, 'public', 'index.html');
+
+async function handle(req, res) {
+  if (!authOk(req)) {
+    res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Collection Pokemon"' });
+    return res.end('Mot de passe requis');
+  }
+  const url = new URL(req.url, 'http://x');
+  const p = url.pathname;
+
+  if (req.method === 'GET' && (p === '/' || p === '/index.html'))
+    return send(res, 200, fs.readFileSync(INDEX), 'text/html; charset=utf-8');
+
+  if (req.method === 'GET' && p === '/api/state')
+    return send(res, 200, { ...db, refreshing });
+
+  // Liste à scanner (favoris) : utilisée par le scan planifié de Claude.
+  if (req.method === 'GET' && p === '/api/watchlist')
+    return send(res, 200, Object.values(db.cards).filter((c) => c.fav).map((c) => ({
+      cardKey: c.key || c.id, name: c.name, number: c.localId + (c.setTotal ? '/' + c.setTotal : ''), set: c.setName,
+      variant: c.variant || 'normal', ref: c.price?.ref ?? null,
+      query: `pokemon ${c.name} ${c.localId}${c.setTotal ? '/' + c.setTotal : ''}${c.variant === 'reverse' ? ' reverse' : ''}`,
+    })));
+
+  if (req.method === 'GET' && p === '/api/search') {
+    const q = (url.searchParams.get('q') || '').trim();
+    if (q.length < 2) return send(res, 200, []);
+    const list = await tcg('/fr/cards?name=' + encodeURIComponent(q) + '&pagination:itemsPerPage=40');
+    const out = list.map((c) => ({ id: c.id, name: c.name, localId: c.localId, image: c.image || null }));
+    const missing = out.filter((c) => !c.image);
+    for (let i = 0; i < missing.length; i += 8) // par lots de 8 pour rester poli avec l'API
+      await Promise.all(missing.slice(i, i + 8).map(async (c) => { c.image = (await enCard(c.id))?.image || null; }));
+    return send(res, 200, out);
+  }
+
+  if (req.method === 'POST' && p === '/api/cards') {
+    const { id, variant = 'normal' } = await readBody(req);
+    if (typeof id !== 'string' || !/^[\w.\-]+$/.test(id)) return send(res, 400, { error: 'id invalide' });
+    if (!['normal', 'reverse'].includes(variant)) return send(res, 400, { error: 'variante invalide' });
+    const key = keyOf(id, variant);
+    if (db.cards[key]) { db.cards[key].qty++; save(); return send(res, 200, db.cards[key]); }
+    const { cm, ...f } = await fetchCard(id);
+    const card = { ...f, key, variant, price: null, qty: 1, fav: false, paid: null, condition: 'NM', added: new Date().toISOString() };
+    applyPrice(card, pickPrice(cm, variant));
+    db.cards[key] = card; save();
+    return send(res, 200, card);
+  }
+
+  const m = p.match(/^\/api\/cards\/([\w.\-@]+)$/);
+  if (m && req.method === 'PATCH') {
+    const card = db.cards[m[1]];
+    if (!card) return send(res, 404, { error: 'carte inconnue' });
+    const b = await readBody(req);
+    if ('fav' in b) card.fav = !!b.fav;
+    if ('qty' in b) { const q = Math.round(num(b.qty)); if (!(q >= 1 && q <= 999)) return send(res, 400, { error: 'quantité invalide' }); card.qty = q; }
+    if ('paid' in b) { const v = num(b.paid); if (v === undefined || v < 0) return send(res, 400, { error: 'prix payé invalide' }); card.paid = v; }
+    if ('condition' in b) { if (!['M', 'NM', 'EX', 'GD', 'LP', 'PL', 'PO'].includes(b.condition)) return send(res, 400, { error: 'état invalide' }); card.condition = b.condition; }
+    save();
+    return send(res, 200, card);
+  }
+  if (m && req.method === 'DELETE') { delete db.cards[m[1]]; save(); return send(res, 200, { ok: true }); }
+
+  if (req.method === 'POST' && p === '/api/refresh') { refreshAll(); return send(res, 202, { started: true }); }
+
+  // Mise à jour : git pull du dépôt cloné, puis arrêt — systemd (Restart=always) relance la nouvelle version.
+  if (req.method === 'GET' && p === '/api/version')
+    return send(res, 200, { version: await git(['log', '-1', '--format=%h · %cd', '--date=format:%d/%m %H:%M']).catch(() => 'hors git') });
+  if (req.method === 'POST' && p === '/api/update') {
+    try {
+      const out = await git(['pull', '--ff-only']);
+      send(res, 200, { ok: true, output: out, restarting: !/Already up to date|Déjà à jour/i.test(out) });
+      if (!/Already up to date|Déjà à jour/i.test(out)) setTimeout(() => process.exit(0), 500);
+    } catch (e) { send(res, 500, { error: 'git pull a échoué : ' + e.message }); }
+    return;
+  }
+
+  // Résultats de scan Leboncoin/Vinted : fusionnés avec les annonces déjà connues (par URL).
+  if (req.method === 'POST' && p === '/api/deals') {
+    const b = await readBody(req);
+    if (!Array.isArray(b.deals)) return send(res, 400, { error: 'deals doit être une liste' });
+    const clean = [];
+    for (const d of b.deals.slice(0, 1000)) {
+      const price = num(d.price), u = httpsUrl(d.url);
+      if (typeof d.title !== 'string' || !(price >= 0) || !u)
+        return send(res, 400, { error: 'annonce invalide : ' + JSON.stringify(d).slice(0, 120) });
+      const cardKey = d.cardKey ?? d.cardId;
+      clean.push({ title: d.title.slice(0, 200), price, url: u, site: String(d.site || '').slice(0, 30),
+        cardKey: typeof cardKey === 'string' && db.cards[cardKey] ? cardKey : null,
+        image: httpsUrl(d.image), location: String(d.location || '').slice(0, 80), note: String(d.note || '').slice(0, 300) });
+    }
+    const added = mergeDeals(clean);
+    db.dealsScannedAt = new Date().toISOString();
+    save();
+    return send(res, 200, { count: db.deals.length, added });
+  }
+
+  if (req.method === 'POST' && p === '/api/deals/hide') {
+    const u = httpsUrl((await readBody(req)).url);
+    if (!u) return send(res, 400, { error: 'url invalide' });
+    db.hidden = [...db.hidden.filter((x) => x !== u), u].slice(-2000);
+    db.deals = db.deals.filter((d) => d.url !== u);
+    save();
+    return send(res, 200, { ok: true });
+  }
+
+  send(res, 404, { error: 'introuvable' });
+}
+
+if (require.main === module) {
+  if (!PASSWORD) { console.error('Définis APP_PASSWORD ou crée un fichier .password à côté de server.js'); process.exit(1); }
+  http.createServer((req, res) => handle(req, res).catch((e) => { console.error(e); send(res, 502, { error: e.message }); }))
+    .listen(PORT, HOST, () => console.log(`Collection Pokémon sur http://${HOST}:${PORT}`));
+  const stale = Object.values(db.cards).some((c) => c.price && c.price.ref == null); // données d'avant la v2 des prix
+  const due = stale || !db.lastRefresh || Date.now() - Date.parse(db.lastRefresh) > REFRESH_HOURS * 36e5;
+  if (due) setTimeout(refreshAll, 5000);
+  setInterval(refreshAll, REFRESH_HOURS * 36e5);
+}
+
+module.exports = { pickPrice, applyPrice, mergeDeals, _db: () => db };

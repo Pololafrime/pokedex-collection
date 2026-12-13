@@ -9,6 +9,8 @@ const PORT = +process.env.PORT || 3000;
 const HOST = process.env.HOST || '127.0.0.1';
 const PW_FILE = path.join(__dirname, '.password');
 const PASSWORD = process.env.APP_PASSWORD || (fs.existsSync(PW_FILE) ? fs.readFileSync(PW_FILE, 'utf8').trim() : '');
+// Comptes (créés avec « node user.js add <nom> ») : s'il y en a, chacun se connecte et a sa propre collection.
+const USERS_FILE = process.env.USERS_FILE || path.join(__dirname, '.users.json');
 const API = process.env.TCGDEX_API || 'https://api.tcgdex.net/v2';
 const DATA = process.env.DATA_FILE || path.join(__dirname, 'data.json');
 const BACKUPS = path.join(path.dirname(DATA), 'backups');
@@ -26,6 +28,7 @@ try { db = { ...db, ...JSON.parse(fs.readFileSync(DATA, 'utf8')) }; } catch (e) 
 db.settings = { ...DEFAULT_SETTINGS, ...db.settings };
 db.trades ||= [];
 db.binders ||= [];
+db.users ||= {}; // collections des comptes non administrateurs : { nom: { cards, binders } }
 function save() {
   const tmp = DATA + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(db, null, 1));
@@ -113,7 +116,7 @@ async function refreshAll() {
   if (refreshing) return;
   refreshing = true;
   try {
-    for (const card of Object.values(db.cards)) {
+    for (const card of [db, ...Object.values(db.users)].flatMap((u) => Object.values(u.cards))) {
       try {
         const f = await fetchCard(card.id, card.lang);
         applyPrice(card, pickPrice(f.cm, card.variant, f.variants));
@@ -212,22 +215,22 @@ async function resolveImportRow(r) {
     id: pick.id, cardName: pick.name, setName: pick.setName, localId: pick.localId, image: pick.image };
 }
 const importJobs = new Map();
-async function runImport(job, rows, commit) {
-  const already = new Set(Object.keys(db.cards).filter((k) => db.cards[k].qty > 0)); // présentes avant l'import : jamais comptées en double
+async function runImport(job, rows, commit, D = db) {
+  const already = new Set(Object.keys(D.cards).filter((k) => D.cards[k].qty > 0)); // présentes avant l'import : jamais comptées en double
   for (const [i, r] of rows.entries()) {
     let res;
     try { res = await resolveImportRow(r); } catch (e) { res = { status: 'erreur', reason: e.message }; }
     res.i = i + 1;
     if (commit && res.id && res.status === 'ok') { // les lignes « à vérifier » restent à ajouter à la main
       try {
-        const key = keyOf(res.id, res.variant), ex = db.cards[key];
+        const key = keyOf(res.id, res.variant), ex = D.cards[key];
         if (already.has(key)) { res.reason = 'déjà dans ta collection : quantité inchangée'; res.skipped = true; }
         else if (ex) ex.qty = Math.max(ex.qty, 0) + 1;
         else {
           const { cm, ...f } = await fetchCard(res.id, res.lang);
           const card = { ...f, key, variant: res.variant, lang: res.lang, price: null, qty: 1, fav: false, paid: null, refPerso: null, maxBuy: null, condition: res.condition, added: new Date().toISOString() };
           applyPrice(card, pickPrice(cm, res.variant, f.variants));
-          db.cards[key] = card;
+          D.cards[key] = card;
           await sleep(150); // reste poli avec l'API gratuite
         }
         res.imported = !res.skipped;
@@ -256,7 +259,8 @@ function mergeDeals(list, now = Date.now()) {
     }
   }
   const limit = now - DEAL_TTL_DAYS * 864e5;
-  db.deals = [...byUrl.values()].filter((d) => Date.parse(d.lastSeen) >= limit).slice(-1000);
+  // Annonces Vinted à 1 € ou moins : appâts (prix réel annoncé en message, enchères pour scalpers), jamais de vraies affaires.
+  db.deals = [...byUrl.values()].filter((d) => Date.parse(d.lastSeen) >= limit && !(d.site === 'Vinted' && d.price <= 1)).slice(-1000);
   return added;
 }
 
@@ -591,6 +595,25 @@ const readBody = (req) => new Promise((ok, ko) => {
   req.on('data', (c) => { s += c; if (s.length > 2e6) { ko(new Error('trop gros')); req.destroy(); } });
   req.on('end', () => { try { ok(s ? JSON.parse(s) : {}); } catch { ko(new Error('JSON invalide')); } });
 });
+// ---------- comptes ----------
+const users = () => { try { return JSON.parse(fs.readFileSync(USERS_FILE, 'utf8')); } catch { return null; } }; // relu à chaque requête : un compte ajouté marche sans redémarrer
+const SECRET_FILE = path.join(path.dirname(USERS_FILE), '.session-secret');
+let secret = null;
+const getSecret = () => {
+  if (!secret) { if (!fs.existsSync(SECRET_FILE)) fs.writeFileSync(SECRET_FILE, crypto.randomBytes(32).toString('hex'), { mode: 0o600 }); secret = fs.readFileSync(SECRET_FILE, 'utf8').trim(); }
+  return secret;
+};
+const sign = (v) => crypto.createHmac('sha256', getSecret()).update(v).digest('base64url');
+const makeToken = (name) => { const v = Buffer.from(JSON.stringify([name, Date.now() + 365 * 864e5])).toString('base64url'); return v + '.' + sign(v); };
+const cookie = (req, k) => (req.headers.cookie || '').split(/;\s*/).map((x) => x.split('=')).find(([n]) => n === k)?.[1];
+function sessionUser(req, U) {
+  const [v, sig] = String(cookie(req, 'sid') || '').split('.');
+  if (!v || !sig || sig.length !== 43 || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(sign(v)))) return null;
+  try { const [name, exp] = JSON.parse(Buffer.from(v, 'base64url').toString()); return exp > Date.now() && U[name] ? { name, admin: !!U[name].admin } : null; } catch { return null; }
+}
+const checkPassword = (u, pass) => !!u && crypto.timingSafeEqual(crypto.scryptSync(String(pass), Buffer.from(u.salt, 'hex'), 64), Buffer.from(u.hash, 'hex'));
+// Qui fait la requête : compte connecté, ou administrateur implicite quand aucun compte n'existe (ancien fonctionnement).
+const whoIs = (req) => { const U = users(); return U && Object.keys(U).length ? sessionUser(req, U) : authOk(req) ? { name: null, admin: true } : null; };
 const authOk = (req) => {
   if (!PASSWORD) return true; // pas de mot de passe défini = appli ouverte (choix assumé)
   const [, b64] = (req.headers.authorization || '').split(' ');
@@ -619,18 +642,34 @@ async function handle(req, res) {
     res.writeHead(200, { 'Content-Type': STATIC[sp], 'Cache-Control': 'public, max-age=86400' });
     return res.end(fs.readFileSync(path.join(__dirname, 'public', STATIC_FILE[sp] || sp)));
   }
-  if (!authOk(req)) {
+  const U = users(), accounts = !!(U && Object.keys(U).length);
+  if (accounts && sp === '/login' && req.method === 'GET') return send(res, 200, fs.readFileSync(path.join(__dirname, 'public', 'login.html')), 'text/html; charset=utf-8');
+  if (accounts && sp === '/api/login' && req.method === 'POST') {
+    const b = await readBody(req), name = str(b.name, 40).trim().toLowerCase();
+    if (!checkPassword(U[name], b.password)) { await sleep(800); console.log('connexion refusée', name, 'depuis', who(req)); return send(res, 401, { error: 'identifiant ou mot de passe incorrect' }); }
+    res.setHeader('Set-Cookie', `sid=${makeToken(name)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${365 * 86400}${req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`);
+    return send(res, 200, { ok: true });
+  }
+  if (sp === '/api/logout') { res.setHeader('Set-Cookie', 'sid=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0'); return send(res, 200, { ok: true }); }
+  const me = whoIs(req);
+  if (!me) {
+    if (accounts) { if (sp.startsWith('/api/')) return send(res, 401, { error: 'connexion requise' }); res.writeHead(302, { Location: '/login' }); return res.end(); }
     res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Collection Pokemon"' });
     return res.end('Mot de passe requis');
   }
+  // L'administrateur garde les données d'origine (annonces, scans, réglages) ; les autres comptes n'ont que leur collection et leurs classeurs.
+  const D = me.admin ? db : (db.users[me.name] ||= { cards: {}, binders: [] });
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
+  const GUEST_OK = /^\/(index\.html)?$|^\/api\/(state|search|cards|sets|binders|import)(\/|$)/;
+  if (!me.admin && !GUEST_OK.test(p)) return send(res, 403, { error: 'réservé au compte principal' });
 
   if (req.method === 'GET' && (p === '/' || p === '/index.html'))
     return send(res, 200, fs.readFileSync(INDEX), 'text/html; charset=utf-8');
 
   if (req.method === 'GET' && p === '/api/state')
-    return send(res, 200, { ...db, feedSeen: undefined, refreshing, scanning, feeding, proxy: !!proxyUrl(), engine: engine() });
+    return send(res, 200, me.admin ? { ...db, users: undefined, feedSeen: undefined, refreshing, scanning, feeding, proxy: !!proxyUrl(), engine: engine(), me }
+      : { cards: D.cards, binders: D.binders, deals: [], trades: [], settings: db.settings, lastRefresh: db.lastRefresh, refreshing, me });
 
   // Liste surveillée (favoris), aussi utilisable par un scan externe.
   if (req.method === 'GET' && p === '/api/watchlist')
@@ -671,19 +710,19 @@ async function handle(req, res) {
     if (!['fr', 'ja'].includes(lang)) return send(res, 400, { error: 'langue invalide' });
     if (!['normal', 'reverse'].includes(variant)) return send(res, 400, { error: 'variante invalide' });
     const key = keyOf(id, variant);
-    const ex = db.cards[key];
+    const ex = D.cards[key];
     if (ex) { if (watch) ex.fav = true; else ex.qty++; save(); return send(res, 200, ex); }
     const { cm, ...f } = await fetchCard(id, lang);
     const card = { ...f, key, variant, lang, price: null, qty: watch ? 0 : 1, fav: !!watch, paid: null, refPerso: null, maxBuy: null,
       condition: 'NM', added: new Date().toISOString() };
     applyPrice(card, pickPrice(cm, variant, f.variants));
-    db.cards[key] = card; save();
+    D.cards[key] = card; save();
     return send(res, 200, card);
   }
 
   const m = p.match(/^\/api\/cards\/([\w.\-@]+)$/);
   if (m && req.method === 'PATCH') {
-    const card = db.cards[m[1]];
+    const card = D.cards[m[1]];
     if (!card) return send(res, 404, { error: 'carte inconnue' });
     const b = await readBody(req);
     if ('fav' in b) card.fav = !!b.fav;
@@ -696,8 +735,8 @@ async function handle(req, res) {
     return send(res, 200, card);
   }
   if (m && req.method === 'DELETE') {
-    console.log('suppression carte', m[1], 'par', who(req)); // trace dans journalctl : l'appli est ouverte à tous
-    delete db.cards[m[1]]; save(); return send(res, 200, { ok: true });
+    console.log('suppression carte', m[1], 'par', me.name || who(req)); // trace dans journalctl : l'appli est ouverte à tous
+    delete D.cards[m[1]]; save(); return send(res, 200, { ok: true });
   }
 
   if (req.method === 'POST' && p === '/api/refresh') { refreshAll(); return send(res, 202, { started: true }); }
@@ -719,7 +758,7 @@ async function handle(req, res) {
     const job = { id: crypto.randomUUID(), n: 0, total: b.rows.length, results: [], done: false, commit: !!b.commit };
     importJobs.set(job.id, job);
     if (importJobs.size > 20) importJobs.delete(importJobs.keys().next().value);
-    runImport(job, b.rows.map((r) => (r && typeof r === 'object' ? r : {})), !!b.commit).catch((e) => { job.error = e.message; job.done = true; });
+    runImport(job, b.rows.map((r) => (r && typeof r === 'object' ? r : {})), !!b.commit, D).catch((e) => { job.error = e.message; job.done = true; });
     return send(res, 202, { job: job.id, total: job.total });
   }
   const im = p.match(/^\/api\/import\/([\w-]+)$/);
@@ -736,12 +775,12 @@ async function handle(req, res) {
     const name = str(b.name, 80).trim();
     if (!name) return send(res, 400, { error: 'nom du classeur obligatoire' });
     const binder = { id: crypto.randomUUID(), name, setId: b.setId || null, lang, cards, created: new Date().toISOString() };
-    db.binders.push(binder); save();
+    D.binders.push(binder); save();
     return send(res, 200, binder);
   }
   const bm = p.match(/^\/api\/binders\/([\w-]+)$/);
   if (bm && req.method === 'PATCH') {
-    const binder = db.binders.find((x) => x.id === bm[1]);
+    const binder = D.binders.find((x) => x.id === bm[1]);
     if (!binder) return send(res, 404, { error: 'classeur inconnu' });
     const b = await readBody(req);
     if ('name' in b) { const n = str(b.name, 80).trim(); if (!n) return send(res, 400, { error: 'nom vide' }); binder.name = n; }
@@ -756,8 +795,8 @@ async function handle(req, res) {
     return send(res, 200, binder);
   }
   if (bm && req.method === 'DELETE') {
-    console.log('suppression classeur', bm[1], 'par', who(req));
-    db.binders = db.binders.filter((x) => x.id !== bm[1]); save(); return send(res, 200, { ok: true });
+    console.log('suppression classeur', bm[1], 'par', me.name || who(req));
+    D.binders = D.binders.filter((x) => x.id !== bm[1]); save(); return send(res, 200, { ok: true });
   }
 
   // Réglages des frais pour la marge nette.
@@ -848,7 +887,7 @@ async function handle(req, res) {
 }
 
 if (require.main === module) {
-  if (!PASSWORD) console.warn('Aucun mot de passe : appli accessible à tous (APP_PASSWORD ou .password pour en remettre un).');
+  if (!PASSWORD && !users()) console.warn('Aucun mot de passe : appli accessible à tous (APP_PASSWORD ou .password pour en remettre un).');
   http.createServer((req, res) => handle(req, res).catch((e) => { console.error(e); send(res, 502, { error: e.message }); }))
     .listen(PORT, HOST, () => console.log(`Collection Pokémon sur http://${HOST}:${PORT}`));
   const stale = Object.values(db.cards).some((c) => (c.price && c.price.ref == null) || c.nameEn === undefined); // données d'une version précédente

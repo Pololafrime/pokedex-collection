@@ -122,6 +122,8 @@ const mock = http.createServer((req, res) => {
     [s] = await call('/api/deals/hide', { url: d1.url });
     [s, b] = await call('/api/deals', { deals: [d1] }); assert.deepStrictEqual([b.count, b.added], [1, 0], 'annonce masquée ne revient pas');
 
+    [s, b] = await call('/api/deals', { deals: [{ ...d1, url: 'https://www.vinted.fr/items/77', price: 1 }] }); assert.strictEqual(b.added, 1);
+    [s, b] = await call('/api/state'); assert.ok(!b.deals.some((d) => d.url.endsWith('/77')), 'annonce Vinted à 1 € ignorée (appât)');
     [s] = await call('/api/scan', {}); assert.strictEqual(s, 202);
     await new Promise((r) => setTimeout(r, 11000));
     [s, b] = await call('/api/state');

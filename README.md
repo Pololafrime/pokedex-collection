@@ -98,3 +98,17 @@ curl -u moi:MOTDEPASSE -H 'Content-Type: application/json' \
   -d '{"deals":[{"title":"Dracaufeu VMAX 136/189","price":70,"url":"https://www.vinted.fr/items/…","site":"Vinted","cardKey":"swsh3-136"}]}' \
   https://pokemon.mondomaine.fr/api/deals
 ```
+
+## Comptes (partager l'appli)
+
+Sur le VPS, dans le dossier de l'appli :
+
+```
+node user.js add sylvain      # premier compte = administrateur (annonces, scans, réglages)
+node user.js add frere        # autre compte : sa propre collection et ses classeurs
+node user.js list
+node user.js del frere
+```
+
+Le mot de passe est demandé au clavier. Dès qu'un compte existe, tout le monde doit se connecter (`/login`).
+Pas besoin de redémarrer. Les comptes sont dans `.users.json`, les collections des autres comptes dans `data.json` (clé `users`).

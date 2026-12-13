@@ -158,6 +158,7 @@ svg.spark{width:100%;height:80px;display:block;filter:drop-shadow(0 0 6px rgba(2
 .pocket .acts{flex-wrap:nowrap}.pocket .acts button{flex:1 1 auto;padding:0 3px}
 button.xs{min-height:22px;padding:0 6px;font-size:10px;border-radius:6px;box-shadow:none}
 @media (max-width:600px){input,select,textarea{font-size:16px}}
+body.guest .adm{display:none!important}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.c,.hero{transform:none!important}}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0]?.cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
@@ -168,18 +169,18 @@ button.xs{min-height:22px;padding:0 6px;font-size:10px;border-radius:6px;box-sha
   <div class="wrap">
     <div class="top">
       <div><h1>Ma collection Pokémon</h1><div class="sub" id="upd">Prix moyen Cardmarket sur 30 jours</div></div>
-      <div class="bar" style="margin:0"><button class="refresh" id="refresh">Actualiser les prix</button><button class="ghost" id="update">Mettre à jour l'appli</button></div>
+      <div class="bar" style="margin:0"><button class="refresh adm" id="refresh">Actualiser les prix</button><button class="ghost adm" id="update">Mettre à jour l'appli</button><span id="who" class="mute hidden"></span><button class="ghost hidden" id="logout">Se déconnecter</button></div>
     </div>
     <div class="stats">
       <div class="stat"><small>Valeur de la collection</small><div class="big" id="sTotal">–</div></div>
-      <div class="stat"><small>Bénéfice réalisé</small><div class="big" id="sProfit">–</div></div>
-      <div class="stat"><small>Stock à revendre (valeur nette)</small><div class="big" id="sStock">–</div></div>
-      <div class="stat"><small>Annonces rentables</small><div class="big" id="sDeals">–</div></div>
+      <div class="stat adm"><small>Bénéfice réalisé</small><div class="big" id="sProfit">–</div></div>
+      <div class="stat adm"><small>Stock à revendre (valeur nette)</small><div class="big" id="sStock">–</div></div>
+      <div class="stat adm"><small>Annonces rentables</small><div class="big" id="sDeals">–</div></div>
     </div>
     <nav role="tablist">
-      <button role="tab" data-v="annonces" aria-selected="true">Bonnes affaires<span class="dot hidden" id="newDot"></span></button>
-      <button role="tab" data-v="surveillance">Surveillance</button>
-      <button role="tab" data-v="ventes">Achats / ventes</button>
+      <button role="tab" class="adm" data-v="annonces" aria-selected="true">Bonnes affaires<span class="dot hidden" id="newDot"></span></button>
+      <button role="tab" class="adm" data-v="surveillance">Surveillance</button>
+      <button role="tab" class="adm" data-v="ventes">Achats / ventes</button>
       <button role="tab" data-v="collection">Collection</button>
       <button role="tab" data-v="classeurs">Classeurs</button>
       <button role="tab" data-v="ajouter">+ Ajouter</button>
@@ -334,11 +335,20 @@ const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)
 let S = { cards: {}, deals: [], trades: [], settings: {} };
 async function api(path, opt = {}) {
   const r = await fetch(path, { ...opt, headers: { 'Content-Type': 'application/json' }, body: opt.body && JSON.stringify(opt.body) });
+  if (r.status === 401 && path !== '/api/logout') { location.href = '/login'; throw new Error('connexion requise'); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || r.statusText);
   return j;
 }
-const load = async () => { S = await api('/api/state'); render(); };
+const GUEST_VIEWS = ['collection', 'classeurs', 'ajouter'];
+const load = async () => {
+  S = await api('/api/state');
+  const guest = S.me && !S.me.admin, first = !document.body.dataset.me;
+  document.body.classList.toggle('guest', !!guest); document.body.dataset.me = S.me?.name || '-';
+  if (S.me?.name) { $('#who').textContent = S.me.name; $('#who').classList.remove('hidden'); $('#logout').classList.remove('hidden'); }
+  if (first && guest && !GUEST_VIEWS.includes(location.hash.slice(1))) location.hash = 'collection';
+  render();
+};
 
 // ---------- calculs ----------
 const K = (c) => c.key || c.id;
@@ -373,7 +383,7 @@ function tile(c, mode) {
   const best = deals.reduce((b, x) => (x.net ?? -1e9) > (b?.net ?? -1e9) ? x : b, null);
   return `<article class="c" data-key="${esc(K(c))}">
     <img src="${img(c)}" alt="${esc(c.name)}" loading="lazy" data-open>
-    <button class="fav" data-fav aria-pressed="${c.fav}" aria-label="${c.fav ? 'Ne plus surveiller' : 'Surveiller'}">${c.fav ? '♥' : '♡'}</button>
+    <button class="fav adm" data-fav aria-pressed="${c.fav}" aria-label="${c.fav ? 'Ne plus surveiller' : 'Surveiller'}">${c.fav ? '♥' : '♡'}</button>
     <h3>${esc(c.name)} ${tags(c)}</h3>
     <div class="meta">${esc(c.setName)} · ${esc(num(c))}${c.qty ? ' · ×' + esc(c.qty) : ' · pas possédée'}</div>
     <div class="price"><b>${eur(ref(c))}</b>${c.refPerso != null ? '<span class="tag p" title="Cote perso">perso</span>' : m == null ? '' : `<span class="${m >= 0 ? 'up' : 'down'}" title="Tendance vs moyenne 7 j">${m >= 0 ? '▲' : '▼'} ${Math.abs(m * 100).toFixed(1)} %</span>`}</div>
@@ -463,7 +473,7 @@ function renderBook() {
       return `<div class="pocket ${own ? 'own' : 'miss'}" data-pk="${esc(k)}">${own ? `<span class="q">×${esc(o.qty)}</span>` : ''}${o?.fav ? '<span class="w" title="Surveillée">♥</span>' : ''}
         <img src="${img(c)}" alt="${esc(c.name)}" loading="lazy" data-pocket="${esc(k)}">
         <span class="n" title="${esc(c.name)}">${esc(c.localId)} · ${esc(c.name)}${c.variant === 'reverse' ? ' (rev.)' : ''}</span>
-        ${own ? `<span class="n" style="color:var(--gold2)">${eur(ref(o))}</span>` : `<span class="acts"><button class="xs" data-pkadd="${esc(k)}">Ajouter</button>${o?.fav ? '' : `<button class="xs ghost" data-pkwatch="${esc(k)}">Suivre</button>`}${!isSet ? `<button class="xs ghost" data-pkrm="${esc(k)}" title="Retirer du classeur" aria-label="Retirer du classeur" style="flex:0 0 auto">✕</button>` : ''}</span>`}
+        ${own ? `<span class="n" style="color:var(--gold2)">${eur(ref(o))}</span>` : `<span class="acts"><button class="xs" data-pkadd="${esc(k)}">Ajouter</button>${o?.fav ? '' : `<button class="xs ghost adm" data-pkwatch="${esc(k)}">Suivre</button>`}${!isSet ? `<button class="xs ghost" data-pkrm="${esc(k)}" title="Retirer du classeur" aria-label="Retirer du classeur" style="flex:0 0 auto">✕</button>` : ''}</span>`}
       </div>`; }).join('')}</div>`).join('') || '<div class="empty">Aucune carte à afficher.</div>'}</div>`;
   $('#bookFilter').value = book.filter;
   book.cards = all;
@@ -635,6 +645,7 @@ function show(v) {
   if (v === 'annonces') render();
   if (v === 'classeurs') renderBook();
 }
+$('#logout').onclick = async () => { await api('/api/logout', { method: 'POST' }).catch(() => {}); location.href = '/login'; };
 document.querySelector('nav').onclick = (e) => { const v = e.target.closest('button')?.dataset.v; if (v) location.hash = v; };
 addEventListener('hashchange', () => show(location.hash.slice(1)));
 show(location.hash.slice(1));
@@ -814,7 +825,7 @@ $('#searchForm').onsubmit = async (e) => {
     $('#searchMsg').textContent = res.length ? `${res.length} carte(s). « Collection » = tu la possèdes ; « Surveiller » = le serveur cherche les bonnes affaires sur Vinted.` : ($('#lang').value === 'ja' ? 'Aucune carte japonaise trouvée. Tape le nom français du Pokémon (ex. Dracaufeu) ou l\'identifiant de la carte (ex. SV2a-201).' : 'Aucune carte trouvée. Essaie le nom français exact.');
     $('#gSearch').innerHTML = res.map((c) => `<article class="c"><img src="${img(c)}" alt="${esc(c.name)}" loading="lazy">
       <h3>${esc(c.name)} ${c.lang === 'ja' ? '<span class="tag p">JAP</span>' : ''}</h3><div class="meta">${esc(c.id)}</div>
-      <div class="two"><button class="sm" data-add="${esc(c.id)}" data-lang="${esc(c.lang || 'fr')}">Collection</button><button class="sm ghost" data-add="${esc(c.id)}" data-lang="${esc(c.lang || 'fr')}" data-watch="1">Surveiller</button></div></article>`).join('');
+      <div class="two"><button class="sm" data-add="${esc(c.id)}" data-lang="${esc(c.lang || 'fr')}">Collection</button><button class="sm ghost adm" data-add="${esc(c.id)}" data-lang="${esc(c.lang || 'fr')}" data-watch="1">Surveiller</button></div></article>`).join('');
   } catch (err) { $('#searchMsg').textContent = 'Erreur : ' + err.message; }
 };
 $('#gSearch').onclick = async (e) => {

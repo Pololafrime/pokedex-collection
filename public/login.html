@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Connexion · Collection Pokémon</title>
+<link rel="icon" href="/icon.svg"><link rel="apple-touch-icon" href="/icon-180.png"><link rel="manifest" href="/manifest.webmanifest">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0b0f1e;--card:#141b33;--ink:#eef1ff;--mute:#8f98bf;--line:rgba(173,186,255,.14);--gold:#f5c451;--gold2:#ffdf8a;--red:#ff5d73}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;font:15px/1.5 Inter,system-ui,sans-serif;color:var(--ink);background:radial-gradient(900px 500px at 50% -10%,rgba(245,196,81,.12),transparent 60%),var(--bg);padding:20px}
+form{width:100%;max-width:340px;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:28px;display:grid;gap:14px;box-shadow:0 20px 50px -20px #000}
+h1{margin:0 0 4px;font:700 26px Fredoka,Inter,sans-serif;background:linear-gradient(180deg,#fff6d8,var(--gold) 60%,#c9932a);-webkit-background-clip:text;background-clip:text;color:transparent}
+label{display:grid;gap:6px;font-weight:600;font-size:14px}
+input{font:inherit;font-size:16px;color:var(--ink);background:#0e1428;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+input:focus-visible,button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+button{font:inherit;font-weight:700;cursor:pointer;border:0;border-radius:10px;min-height:44px;color:#1a1300;background:linear-gradient(180deg,var(--gold2),var(--gold));box-shadow:0 2px 0 #b88a1e}
+#err{color:var(--red);min-height:1.5em;margin:0;font-size:14px}
+</style>
+</head>
+<body>
+<form id="f">
+  <h1>Collection Pokémon</h1>
+  <label>Identifiant<input name="name" autocomplete="username" autocapitalize="none" required autofocus></label>
+  <label>Mot de passe<input name="password" type="password" autocomplete="current-password" required></label>
+  <button>Se connecter</button>
+  <p id="err" role="alert"></p>
+</form>
+<script>
+f.onsubmit = async (e) => {
+  e.preventDefault(); err.textContent = '';
+  const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.fromEntries(new FormData(f))) });
+  if (r.ok) location.href = '/'; else err.textContent = (await r.json().catch(() => ({}))).error || 'Connexion impossible';
+};
+</script>
+</body>
+</html>

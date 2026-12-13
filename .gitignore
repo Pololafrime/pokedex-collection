@@ -5,3 +5,5 @@ node_modules/
 backups/
 .vinted-proxy
 .vinted-cookies.txt
+.users.json
+.session-secret

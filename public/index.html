@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Ma collection Pokémon</title>
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="icon" href="/icon-192.png" sizes="192x192" type="image/png">
@@ -323,7 +323,7 @@ const sgn = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + eur(Math.abs(n));
 const safe = (u) => /^https:\/\//.test(u || '') ? esc(u) : '';
 const today = () => new Date().toLocaleDateString('sv');
 const PH = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 63 88"><rect width="63" height="88" rx="4" fill="#2a3a8c"/><circle cx="31.5" cy="44" r="15" fill="#ffcb05"/><text x="31.5" y="80" font-size="6" text-anchor="middle" fill="#fff" font-family="sans-serif">Image indisponible</text></svg>');
-const img = (c, q = 'low') => safe(c.image) ? `${esc(c.image)}/${q}.webp` : PH;
+const img = (c, q = 'low') => !safe(c.image) ? PH : /\.(jpe?g|png|webp)(\?|$)/i.test(c.image) ? esc(c.image) : `${esc(c.image)}/${q}.webp`; // TCGdex : URL de base ; Pokécardex : fichier complet
 // Image FR absente ou cassée → même carte en EN, puis dos de carte générique.
 document.addEventListener('error', (e) => {
   const i = e.target;

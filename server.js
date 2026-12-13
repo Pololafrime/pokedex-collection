@@ -96,10 +96,25 @@ async function fetchCard(id, lang = 'fr') {
   const en = await enCard(id);
   return {
     id: fr.id, name: fr.name, nameEn: en?.name || null, localId: fr.localId, rarity: fr.rarity || '',
-    image: fr.image || en?.image || null, setName: fr.set?.name || '', setTotal: fr.set?.cardCount?.official || null,
+    image: fr.image || en?.image || await pokecardexImage(fr.set?.id, fr.localId), setName: fr.set?.name || '', setTotal: fr.set?.cardCount?.official || null,
     variants: fr.variants || en?.variants || null, cm: fr.pricing?.cardmarket || en?.pricing?.cardmarket || null,
   };
 }
+
+// Repli quand TCGdex n'a aucune image : scans FR de Pokécardex, rangés par sigle officiel d'extension (EVO, MEW…) et numéro.
+async function pokecardexImage(setId, localId) {
+  if (!setId || !localId) return null;
+  const st = await cached('abbr:' + setId, () => tcg('/fr/sets/' + encodeURIComponent(setId)).catch(() => ({})));
+  const abbr = st.abbreviation?.official || st.tcgOnline;
+  if (!abbr || !/^[\w-]+$/.test(abbr)) return null;
+  for (const n of new Set([localId, localId.replace(/^0+(?=\d)/, ''), localId.replace(/^[A-Z]+0*(?=\d)/i, '')])) {
+    const u = `${PCDX}/sets/${abbr}/FR/${encodeURIComponent(n)}.jpg?class=hd`;
+    const ok = await fetch(u, { method: 'HEAD' }).then((r) => r.ok && /image/.test(r.headers.get('content-type') || '')).catch(() => false);
+    if (ok) return u;
+  }
+  return null;
+}
+const PCDX = process.env.PCDX_URL || 'https://pokecardex-scans.b-cdn.net';
 
 function applyPrice(card, price) {
   card.price = price;

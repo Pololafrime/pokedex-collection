@@ -10,6 +10,8 @@ const card = { id: 'base1-4', localId: '4', name: 'Dracaufeu', set: { id: 'base1
 const mock = http.createServer((req, res) => {
   res.setHeader('Content-Type', 'application/json');
   if (/^\/(fr|en)\/cards\/base1-4$/.test(req.url)) return res.end(JSON.stringify(card));
+  if (req.url === '/fr/sets/base1') return res.end(JSON.stringify({ id: 'base1', abbreviation: { official: 'BS' } }));
+  if (req.url === '/sets/BS/FR/4.jpg?class=hd') { res.setHeader('Content-Type', 'image/jpeg'); return res.end(); }
   res.statusCode = 404; res.end('{}');
 }).listen(0, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'poke-u-'));
@@ -20,7 +22,7 @@ const mock = http.createServer((req, res) => {
   assert.ok(U.sylvain.admin && !U.frere.admin, 'premier compte = admin, nom en minuscules');
   add('sylvain', 'nouveau123'); assert.ok(JSON.parse(fs.readFileSync(USERS_FILE, 'utf8')).sylvain.admin, 'changer le mot de passe garde admin');
 
-  const env = { ...process.env, PORT: '3918', USERS_FILE, DATA_FILE: path.join(dir, 'data.json'), TCGDEX_API: `http://127.0.0.1:${mock.address().port}`, SCAN: 'off' };
+  const env = { ...process.env, PORT: '3918', USERS_FILE, DATA_FILE: path.join(dir, 'data.json'), TCGDEX_API: `http://127.0.0.1:${mock.address().port}`, SCAN: 'off', PCDX_URL: `http://127.0.0.1:${mock.address().port}` };
   const srv = spawn(process.execPath, [path.join(__dirname, 'server.js')], { env, stdio: 'inherit' });
   await new Promise((r) => setTimeout(r, 600));
   const B = 'http://127.0.0.1:3918';
@@ -39,7 +41,7 @@ const mock = http.createServer((req, res) => {
     let [s, b] = await call(adm, '/api/state'); assert.ok(b.me.admin && b.me.name === 'sylvain' && !b.users);
     [s] = await call(adm, '/api/cards', { id: 'base1-4' }); assert.strictEqual(s, 200);
     [s, b] = await call(fr, '/api/state'); assert.ok(!b.me.admin); assert.deepStrictEqual(b.cards, {}, 'le frère ne voit pas la collection de Sylvain');
-    [s, b] = await call(fr, '/api/cards', { id: 'base1-4' }); assert.strictEqual(b.price.ref, 300);
+    [s, b] = await call(fr, '/api/cards', { id: 'base1-4' }); assert.strictEqual(b.price.ref, 300); assert.ok(b.image.endsWith('/sets/BS/FR/4.jpg?class=hd'), 'image Pokécardex en repli : ' + b.image);
     [s, b] = await call(fr, '/api/cards/base1-4', { qty: 3 }, 'PATCH'); assert.strictEqual(b.qty, 3);
     [s, b] = await call(fr, '/api/binders', { name: 'Mon classeur' }); assert.strictEqual(s, 200);
     [s, b] = await call(adm, '/api/state'); assert.strictEqual(b.cards['base1-4'].qty, 1, 'collection de Sylvain intacte'); assert.strictEqual(b.binders.length, 0);

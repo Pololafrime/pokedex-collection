@@ -169,7 +169,7 @@ body.guest .adm{display:none!important}
   <div class="wrap">
     <div class="top">
       <div><h1>Ma collection Pokémon</h1><div class="sub" id="upd">Prix moyen Cardmarket sur 30 jours</div></div>
-      <div class="bar" style="margin:0"><button class="refresh adm" id="refresh">Actualiser les prix</button><button class="ghost adm" id="update">Mettre à jour l'appli</button><span id="who" class="mute hidden"></span><button class="ghost hidden" id="logout">Se déconnecter</button></div>
+      <div class="bar" style="margin:0"><button class="refresh adm" id="refresh">Actualiser les prix</button><button class="ghost adm" id="update">Mettre à jour l'appli</button><span id="who" class="mute hidden"></span><button class="ghost adm" id="accountsBtn">Comptes</button><button class="ghost hidden" id="logout">Se déconnecter</button></div>
     </div>
     <div class="stats">
       <div class="stat"><small>Valeur de la collection</small><div class="big" id="sTotal">–</div></div>
@@ -257,6 +257,17 @@ body.guest .adm{display:none!important}
     <div class="scroll"><table class="stack" id="trades"></table></div>
   </section>
 
+  <section id="accounts" class="panel adm hidden" aria-label="Comptes">
+    <h2 style="margin-top:0">Comptes</h2>
+    <p class="mute" id="accHint"></p>
+    <ul id="accList"></ul>
+    <form id="accForm" class="bar">
+      <input name="name" placeholder="Identifiant (ex. thomas)" autocomplete="off" autocapitalize="none" required aria-label="Identifiant">
+      <input name="password" type="password" placeholder="Mot de passe (6 caractères min.)" autocomplete="new-password" required aria-label="Mot de passe">
+      <button>Créer / changer le mot de passe</button>
+    </form>
+    <p id="accMsg" role="status"></p>
+  </section>
   <section id="v-collection" data-view class="hidden">
     <div class="bar">
       <input id="filter" type="search" placeholder="Filtrer par nom ou extension" aria-label="Filtrer">
@@ -645,6 +656,27 @@ function show(v) {
   if (v === 'annonces') render();
   if (v === 'classeurs') renderBook();
 }
+async function loadAccounts() {
+  const list = await api('/api/users');
+  $('#accHint').textContent = list.length ? 'Chaque compte a sa propre collection et ses classeurs. Seul l\'administrateur voit les annonces et les réglages.'
+    : 'Aucun compte pour l\'instant : le site est ouvert à tous. Crée d\'abord TON compte (il sera administrateur) ; ensuite tout le monde devra se connecter.';
+  $('#accList').innerHTML = list.map((u) => `<li>${esc(u.name)} ${u.admin ? '<span class="mute">(administrateur)</span>' : `<button class="xs ghost" data-deluser="${esc(u.name)}">Supprimer</button>`}</li>`).join('');
+}
+$('#accountsBtn').onclick = () => { const h = $('#accounts').classList.toggle('hidden'); if (!h) loadAccounts().catch((e) => ($('#accMsg').textContent = e.message)); };
+$('#accForm').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    const r = await api('/api/users', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) });
+    e.target.reset();
+    $('#accMsg').textContent = r.first ? `Compte administrateur « ${r.name} » créé, tu es connecté. Le site demande maintenant une connexion.` : `Compte « ${r.name} » enregistré.`;
+    await loadAccounts(); if (r.first) load();
+  } catch (err) { $('#accMsg').textContent = err.message; }
+};
+$('#accList').onclick = async (e) => {
+  const n = e.target.dataset.deluser; if (!n) return;
+  if (e.target.dataset.sure !== '1') { e.target.dataset.sure = '1'; e.target.textContent = 'Confirmer la suppression'; return; }
+  await api('/api/users/' + encodeURIComponent(n), { method: 'DELETE' }); $('#accMsg').textContent = `Compte « ${n} » supprimé (sa collection est conservée).`; loadAccounts();
+};
 $('#logout').onclick = async () => { await api('/api/logout', { method: 'POST' }).catch(() => {}); location.href = '/login'; };
 document.querySelector('nav').onclick = (e) => { const v = e.target.closest('button')?.dataset.v; if (v) location.hash = v; };
 addEventListener('hashchange', () => show(location.hash.slice(1)));

@@ -101,7 +101,7 @@ curl -u moi:MOTDEPASSE -H 'Content-Type: application/json' \
 
 ## Comptes (partager l'appli)
 
-Sur le VPS, dans le dossier de l'appli :
+Depuis le site : bouton « Comptes » en haut (le premier compte créé devient administrateur). Ou sur le VPS :
 
 ```
 node user.js add sylvain      # premier compte = administrateur (annonces, scans, réglages)

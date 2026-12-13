@@ -51,6 +51,26 @@ const mock = http.createServer((req, res) => {
     [s] = await call(fr, '/api/cards/base1-4', null, 'DELETE'); assert.strictEqual(s, 200);
     [s, b] = await call(adm, '/api/state'); assert.ok(b.cards['base1-4'], 'suppression du frère sans effet sur Sylvain');
     const d = JSON.parse(fs.readFileSync(env.DATA_FILE, 'utf8')); assert.ok(d.users.frere.binders.length === 1);
+    // gestion des comptes depuis le site
+    [s, b] = await call(adm, '/api/users', { name: 'cousin', password: 'abcdef12' }); assert.ok(s === 200 && !b.admin && !b.first);
+    assert.ok(await login('cousin', 'abcdef12') !== 401, 'compte créé depuis le site utilisable');
+    assert.strictEqual((await call(fr, '/api/users', { name: 'pirate', password: 'abcdef12' }))[0], 403, 'un invité ne crée pas de compte');
+    assert.strictEqual((await call(adm, '/api/users/sylvain', null, 'DELETE'))[0], 400, "l'admin ne se supprime pas");
+    [s] = await call(adm, '/api/users/cousin', null, 'DELETE'); assert.strictEqual(await login('cousin', 'abcdef12'), 401);
     console.log('OK : comptes, sessions, collections séparées, routes réservées');
-  } finally { srv.kill(); mock.close(); }
+  } finally { srv.kill(); }
+  // Premier compte créé depuis le site (aucun compte) : devient admin et reste connecté.
+  const U2 = path.join(dir, 'vide.json');
+  const srv2 = spawn(process.execPath, [path.join(__dirname, 'server.js')], { env: { ...env, USERS_FILE: U2, PORT: '3919', DATA_FILE: path.join(dir, 'd2.json') }, stdio: 'inherit' });
+  await new Promise((r) => setTimeout(r, 600));
+  try {
+    const B2 = 'http://127.0.0.1:3919';
+    assert.strictEqual((await fetch(B2 + '/api/state')).status, 200, 'sans compte : site ouvert');
+    const r = await fetch(B2 + '/api/users', { method: 'POST', body: JSON.stringify({ name: 'Sylvain', password: 'secret12' }) });
+    const j = await r.json(); assert.ok(j.first && j.admin);
+    const ck = r.headers.get('set-cookie').split(';')[0];
+    assert.strictEqual((await fetch(B2 + '/api/state')).status, 401, 'ensuite, connexion obligatoire');
+    assert.ok((await (await fetch(B2 + '/api/state', { headers: { Cookie: ck } })).json()).me.admin, 'le créateur reste connecté en admin');
+    console.log('OK : premier compte créé depuis le site');
+  } finally { srv2.kill(); mock.close(); }
 });

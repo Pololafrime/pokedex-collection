@@ -633,6 +633,8 @@ function sessionUser(req, U) {
   if (!v || !sig || sig.length !== 43 || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(sign(v)))) return null;
   try { const [name, exp] = JSON.parse(Buffer.from(v, 'base64url').toString()); return exp > Date.now() && U[name] ? { name, admin: !!U[name].admin } : null; } catch { return null; }
 }
+const setSession = (req, res, name) => res.setHeader('Set-Cookie', `sid=${makeToken(name)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${365 * 86400}${req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`);
+const hashPassword = (pass) => { const salt = crypto.randomBytes(16); return { salt: salt.toString('hex'), hash: crypto.scryptSync(String(pass), salt, 64).toString('hex') }; }; // même format que user.js
 const checkPassword = (u, pass) => !!u && crypto.timingSafeEqual(crypto.scryptSync(String(pass), Buffer.from(u.salt, 'hex'), 64), Buffer.from(u.hash, 'hex'));
 // Qui fait la requête : compte connecté, ou administrateur implicite quand aucun compte n'existe (ancien fonctionnement).
 const whoIs = (req) => { const U = users(); return U && Object.keys(U).length ? sessionUser(req, U) : authOk(req) ? { name: null, admin: true } : null; };
@@ -669,7 +671,7 @@ async function handle(req, res) {
   if (accounts && sp === '/api/login' && req.method === 'POST') {
     const b = await readBody(req), name = str(b.name, 40).trim().toLowerCase();
     if (!checkPassword(U[name], b.password)) { await sleep(800); console.log('connexion refusée', name, 'depuis', who(req)); return send(res, 401, { error: 'identifiant ou mot de passe incorrect' }); }
-    res.setHeader('Set-Cookie', `sid=${makeToken(name)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${365 * 86400}${req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`);
+    setSession(req, res, name);
     return send(res, 200, { ok: true });
   }
   if (sp === '/api/logout') { res.setHeader('Set-Cookie', 'sid=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0'); return send(res, 200, { ok: true }); }
@@ -761,6 +763,26 @@ async function handle(req, res) {
     delete D.cards[m[1]]; save(); return send(res, 200, { ok: true });
   }
 
+  // Comptes gérés depuis le site (réservé à l'admin ; sans compte, le premier créé devient l'admin et reste connecté).
+  if (req.method === 'GET' && p === '/api/users') return send(res, 200, Object.entries(U || {}).map(([name, u]) => ({ name, admin: !!u.admin })));
+  if (req.method === 'POST' && p === '/api/users') {
+    const b = await readBody(req), name = str(b.name, 40).trim().toLowerCase(), pass = String(b.password || '');
+    if (!/^[a-z0-9._-]{2,40}$/.test(name)) return send(res, 400, { error: 'identifiant : 2 à 40 lettres, chiffres, . _ -' });
+    if (pass.length < 6) return send(res, 400, { error: 'mot de passe : 6 caractères minimum' });
+    const all = U || {}, first = !Object.keys(all).length;
+    all[name] = { ...hashPassword(pass), admin: first || !!all[name]?.admin };
+    fs.writeFileSync(USERS_FILE, JSON.stringify(all, null, 1), { mode: 0o600 });
+    console.log('compte', first ? 'administrateur créé' : 'enregistré', name, 'par', me.name || who(req));
+    if (first) setSession(req, res, name); // sinon le créateur serait bloqué dehors
+    return send(res, 200, { ok: true, name, admin: all[name].admin, first });
+  }
+  const um = p.match(/^\/api\/users\/([^/]+)$/);
+  if (req.method === 'DELETE' && um) {
+    const name = decodeURIComponent(um[1]);
+    if (name === me.name || U?.[name]?.admin) return send(res, 400, { error: 'impossible de supprimer le compte administrateur' });
+    if (U?.[name]) { delete U[name]; fs.writeFileSync(USERS_FILE, JSON.stringify(U, null, 1), { mode: 0o600 }); console.log('compte supprimé', name, 'par', me.name); }
+    return send(res, 200, { ok: true });
+  }
   if (req.method === 'GET' && p === '/api/image-check') { // diagnostic des images d'une carte
     const id = url.searchParams.get('id') || '', fr = await tcg('/fr/cards/' + encodeURIComponent(id)).catch((e) => ({ error: e.message }));
     const st = fr.set ? await tcg('/fr/sets/' + encodeURIComponent(fr.set.id)).catch(() => ({})) : {};

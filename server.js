@@ -105,28 +105,20 @@ async function fetchCard(id, lang = 'fr') {
 const headOk = (u) => fetch(u, { method: 'HEAD', headers: { 'User-Agent': UA } }).then((r) => r.ok && /image/.test(r.headers.get('content-type') || '')).catch(() => false);
 const liveImage = async (base) => (base && (process.env.IMAGE_CHECK === 'off' || (await headOk(base + '/low.webp'))) ? base : null);
 // Repli quand TCGdex n'a aucune image : scans FR de Pokécardex, rangés par sigle officiel d'extension (EVO, MEW…) et numéro.
-// Pokécardex a ses propres sigles (Légendes Brillantes = SLE, pas SLG) : on les lit sur sa page des séries, par nom d'extension.
-const pcdxSets = () => cached('pcdx', async () => {
-  const html = await fetch(PCDX_SITE + '/series', { headers: { 'User-Agent': UA } }).then((r) => (r.ok ? r.text() : ''));
-  if (!html.includes('/series/')) throw new Error('page des séries Pokécardex illisible'); // pas mis en cache : on réessaiera
-  const map = new Map();
-  for (const m of html.matchAll(/<a\b[^>]*href="[^"]*\/series\/([\w-]+)"[^>]*>([\s\S]*?)<\/a>/g)) {
-    const name = (m[2].match(/alt="([^"]+)"/)?.[1] || m[2].replace(/<[^>]+>/g, '')).trim();
-    if (name && !map.has(norm(name))) map.set(norm(name), m[1]);
-  }
-  return map;
-});
+// Pokécardex a ses propres sigles (Légendes Brillantes = SLE, pas SLG), relevés sur sa page des séries (son site bloque les serveurs).
+// shortcut: liste figée dans pcdx-sets.json, à compléter si une nouvelle extension manque d'images.
+const PCDX_SETS = new Map(Object.entries(JSON.parse(fs.readFileSync(path.join(__dirname, 'pcdx-sets.json'), 'utf8'))));
 async function pokecardexImage(setId, localId, setName) {
   if (!setId || !localId) return null;
   const st = await cached('abbr:' + setId, () => tcg('/fr/sets/' + encodeURIComponent(setId)).catch(() => ({})));
-  const codes = new Set([(await pcdxSets().catch(() => new Map())).get(norm(setName || st.name || '')), st.abbreviation?.official, st.tcgOnline].filter((x) => x && /^[\w-]+$/.test(x)));
+  const codes = new Set([PCDX_SETS.get(norm(setName || st.name || '')), st.abbreviation?.official, st.tcgOnline].filter((x) => x && /^[\w-]+$/.test(x)));
   for (const abbr of codes) for (const n of new Set([localId, localId.replace(/^0+(?=\d)/, ''), localId.replace(/^[A-Z]+0*(?=\d)/i, '')])) {
     const u = `${PCDX}/sets/${abbr}/FR/${encodeURIComponent(n)}.jpg?class=hd`;
     if (await headOk(u)) return u;
   }
   return null;
 }
-const PCDX = process.env.PCDX_URL || 'https://pokecardex-scans.b-cdn.net', PCDX_SITE = process.env.PCDX_SITE || 'https://www.pokecardex.com';
+const PCDX = process.env.PCDX_URL || 'https://pokecardex-scans.b-cdn.net';
 
 function applyPrice(card, price) {
   card.price = price;
@@ -770,7 +762,7 @@ async function handle(req, res) {
     const id = url.searchParams.get('id') || '', fr = await tcg('/fr/cards/' + encodeURIComponent(id)).catch((e) => ({ error: e.message }));
     const st = fr.set ? await tcg('/fr/sets/' + encodeURIComponent(fr.set.id)).catch(() => ({})) : {};
     return send(res, 200, { image: fr.image, live: await liveImage(fr.image), set: fr.set, abbr: st.abbreviation, tcgOnline: st.tcgOnline,
-      pcdxCode: await pcdxSets().then((m) => m.get(norm(fr.set?.name || '')), (e) => e.message), pcdx: await pokecardexImage(fr.set?.id, fr.localId, fr.set?.name), error: fr.error });
+      pcdxCode: PCDX_SETS.get(norm(fr.set?.name || '')), pcdx: await pokecardexImage(fr.set?.id, fr.localId, fr.set?.name), error: fr.error });
   }
   if (req.method === 'POST' && p === '/api/refresh') { refreshAll(); return send(res, 202, { started: true }); }
 

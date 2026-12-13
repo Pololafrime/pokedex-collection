@@ -159,7 +159,7 @@ summary{cursor:pointer;font-weight:600;min-height:48px;display:flex;align-items:
   </section>
 
   <section id="v-surveillance" data-view class="hidden">
-    <p class="mute" style="margin-top:0">Les cartes surveillées (♡) sont scannées sur Vinted toutes les ~5 minutes, que tu les possèdes ou non. Fixe une cote perso ou un prix d'achat max en cliquant sur l'image.
+    <p class="mute" style="margin-top:0">Les cartes surveillées (♡) sont scannées automatiquement sur Vinted, que tu les possèdes ou non. Fixe une cote perso ou un prix d'achat max en cliquant sur l'image.
       Liens Leboncoin/Vinted plafonnés à <select id="pct" aria-label="Pourcentage de la cote"><option>60</option><option>70</option><option selected>80</option><option>90</option></select> % de la cote.</p>
     <div class="grid" id="gWatch"></div>
   </section>
@@ -352,7 +352,7 @@ function renderDeals(all) {
         <div class="t">${isNew(x.d) ? '<span class="new">NOUVEAU</span>' : ''}${esc(x.d.title)}</div>
         <small>${eur(x.d.price)} sur ${esc(x.d.site)} · ${eur(x.cost)} tout compris</small>
         <small>Revente ≈ ${eur(resaleNet(x.c))} net · rendement ${(x.roi * 100).toFixed(0)} %</small></div></a>`).join('')
-    || `<div class="empty" style="grid-column:1/-1">${Object.values(S.cards).some((c) => c.fav) ? 'Aucune annonce rentable pour l\'instant, frais compris. Le scan continue toutes les ~5 minutes.' : 'Surveille des cartes (onglet « + Ajouter », bouton « Surveiller ») : le serveur scannera Vinted pour toi.'}</div>`;
+    || `<div class="empty" style="grid-column:1/-1">${Object.values(S.cards).some((c) => c.fav) ? 'Aucune annonce rentable pour l\'instant, frais compris. Le scan continue toutes les ${fee().scanMinutes} minutes.' : 'Surveille des cartes (onglet « + Ajouter », bouton « Surveiller ») : le serveur scannera Vinted pour toi.'}</div>`;
 
   const site = $('#fSite').value, card = $('#fCard').value, min = $('#fMin').value, onlyNew = $('#fNew').checked, hideSus = $('#fSus').checked;
   const sorts = { net: (a, b) => (b.net ?? -1e9) - (a.net ?? -1e9), roi: (a, b) => (b.roi ?? -9) - (a.roi ?? -9), gap: (a, b) => (a.gap ?? 9) - (b.gap ?? 9),

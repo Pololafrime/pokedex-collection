@@ -72,6 +72,7 @@ sudo certbot --nginx -d pokemon.mondomaine.fr
 | `DATA_FILE` | `./data.json` | Emplacement des données |
 | `SCAN_MINUTES` | `5` | Intervalle du scan Vinted automatique (doublé à chaque échec, jusqu'à ×12) |
 | `SCAN` | (actif) | `off` pour couper le scan Vinted |
+| `CURL_IMPERSONATE_DIR` | `/opt/curl-impersonate` | Dossier de curl-impersonate : s'il contient un script `curl_chromeNNN`, les requêtes Vinted l'utilisent (empreinte Chrome, passe Cloudflare) |
 | `VINTED_PROXY` | (aucun) | Proxy pour Vinted, `http://login:motdepasse@hôte:port` — ou fichier `.vinted-proxy` (non versionné), relu à chaque scan |
 
 ## Achat-revente

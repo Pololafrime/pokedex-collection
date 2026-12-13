@@ -177,7 +177,44 @@ function countBytes(n) {
   const t = db.traffic && db.traffic.month === month ? db.traffic : (db.traffic = { month, bytes: 0 });
   t.bytes += n;
 }
-async function vget(target, headers) { const r = await httpGet(target, headers); countBytes(r.bytes); return r; }
+// curl-impersonate (connexion TLS/HTTP2 identique à Chrome) : passe Cloudflare là où Node est reconnu. Utilisé s'il est installé.
+const CI_DIR = process.env.CURL_IMPERSONATE_DIR || '/opt/curl-impersonate';
+function curlBin() {
+  try {
+    const w = fs.readdirSync(CI_DIR).filter((n) => /^curl_chrome\d+$/.test(n)).sort((a, b) => parseInt(a.slice(11)) - parseInt(b.slice(11)));
+    return w.length ? path.join(CI_DIR, w.at(-1)) : null;
+  } catch { return null; }
+}
+function curlGet(bin, target, headers) {
+  return new Promise((ok, ko) => {
+    const hf = path.join(require('os').tmpdir(), `vinted-h-${process.pid}-${crypto.randomUUID()}`);
+    const args = ['-s', '--compressed', '-D', hf, '-w', '\n__SIZE__%{size_download}', '--max-time', '30'];
+    if (proxyUrl()) args.push('-x', proxyUrl());
+    // Le script curl_chromeNNN envoie déjà les en-têtes de Chrome (User-Agent, sec-ch-ua…) : n'ajouter que la session.
+    for (const k of ['Cookie', 'Referer']) if (headers[k]) args.push('-H', `${k}: ${headers[k]}`);
+    args.push(target);
+    require('child_process').execFile(bin, args, { maxBuffer: 20e6, encoding: 'utf8' }, (err, stdout) => {
+      let hdr = '';
+      try { hdr = fs.readFileSync(hf, 'utf8'); fs.unlinkSync(hf); } catch {}
+      if (err) return ko(new Error('curl-impersonate : ' + err.message.replace(proxyUrl() || '\0', '[proxy]').slice(0, 200)));
+      const m = stdout.match(/\n__SIZE__(\d+)$/), text = m ? stdout.slice(0, m.index) : stdout;
+      const last = hdr.split(/\r?\n\r?\n/).filter((b) => /^HTTP\//.test(b)).at(-1) || ''; // le dernier bloc (après le CONNECT du proxy)
+      const out = {};
+      for (const line of last.split(/\r?\n/).slice(1)) {
+        const i = line.indexOf(':'); if (i < 1) continue;
+        const k = line.slice(0, i).toLowerCase(), v = line.slice(i + 1).trim();
+        if (k === 'set-cookie') (out[k] ||= []).push(v); else out[k] = v;
+      }
+      ok({ status: +(last.match(/^HTTP\/[\d.]+ (\d+)/) || [])[1] || 0, headers: out, bytes: (m ? +m[1] : text.length) + hdr.length, text });
+    });
+  });
+}
+const engine = () => { const b = curlBin(); return b ? path.basename(b) : 'node'; };
+async function vget(target, headers) {
+  const b = curlBin();
+  const r = b ? await curlGet(b, target, headers) : await httpGet(target, headers);
+  countBytes(r.bytes); return r;
+}
 
 // En-têtes d'une vraie navigation Chrome : sans eux, l'anti-robot de Vinted refuse la page d'accueil même depuis une IP résidentielle.
 const NAV = { ...H, Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
@@ -321,7 +358,7 @@ async function handle(req, res) {
     return send(res, 200, fs.readFileSync(INDEX), 'text/html; charset=utf-8');
 
   if (req.method === 'GET' && p === '/api/state')
-    return send(res, 200, { ...db, refreshing, scanning, proxy: !!proxyUrl() });
+    return send(res, 200, { ...db, refreshing, scanning, proxy: !!proxyUrl(), engine: engine() });
 
   // Liste surveillée (favoris), aussi utilisable par un scan externe.
   if (req.method === 'GET' && p === '/api/watchlist')

@@ -5,7 +5,14 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
-const { pickPrice, matches } = require('./server');
+const { pickPrice, matches, inQuiet, _db } = require('./server');
+{ // pause nocturne (heure de Paris, plage qui passe minuit)
+  Object.assign(_db().settings, { quietOn: true, quietStart: 1, quietEnd: 7 });
+  assert.ok(inQuiet(new Date('2026-12-13T02:30:00Z')), '3 h 30 à Paris : pause'); assert.ok(!inQuiet(new Date('2026-12-13T09:00:00Z')), '10 h à Paris : actif');
+  Object.assign(_db().settings, { quietStart: 23, quietEnd: 6 });
+  assert.ok(inQuiet(new Date('2026-12-12T23:30:00Z')), '0 h 30 : pause'); assert.ok(!inQuiet(new Date('2026-12-13T12:00:00Z')));
+  _db().settings.quietOn = false; assert.ok(!inQuiet(new Date('2026-12-13T02:30:00Z')), 'pause désactivée');
+}
 
 const dra = { name: 'Dracaufeu VMAX', localId: '136', setTotal: 189, variant: 'normal' };
 assert.ok(matches(dra, 'Carte Pokémon DRACAUFEU vmax 136/189 FR'));
@@ -32,6 +39,10 @@ assert.strictEqual(pickPrice({ trend: 7 }, 'reverse'), null, 'pas de prix revers
 assert.strictEqual(pickPrice({ avg30: 12, 'avg30-holo': 184 }, 'normal', { normal: false, holo: true, reverse: false }).ref, 184, 'carte holo seule (Gold Star) = champs -holo');
 assert.strictEqual(pickPrice({ avg30: 20, 'avg30-holo': 30 }, 'normal', { normal: false, holo: true, reverse: true }).ref, 20, 'holo rare moderne : normale = holo, -holo = reverse');
 
+assert.strictEqual(pickPrice({ avg30: 336, trend: 319, 'avg30-holo': null, 'trend-holo': 0 }, 'normal', { normal: false, holo: true, reverse: false }).ref, 336, 'carte japonaise holo : champs de base');
+assert.strictEqual(matches({ name: 'Dracaufeu ex', localId: '201', setTotal: 165, lang: 'ja' }, 'Dracaufeu ex 201/165 japonaise'), 'sure');
+assert.ok(!matches({ name: 'Dracaufeu ex', localId: '201', setTotal: 165, lang: 'ja' }, 'Dracaufeu ex 201/165'), 'carte jap : annonce sans mention japonaise rejetée');
+assert.ok(!matches({ name: 'Dracaufeu ex', localId: '199', setTotal: 165 }, 'Dracaufeu ex 199/165 JAP'), 'carte FR : annonce japonaise rejetée');
 const card = (lang) => ({ id: 'swsh3-136', localId: '136', name: lang === 'fr' ? 'Dracaufeu VMAX' : 'Charizard VMAX', rarity: 'Rare',
   image: lang === 'en' ? 'https://assets.tcgdex.net/en/swsh/swsh3/136' : undefined, set: { name: 'Ténèbres Embrasées', cardCount: { official: 189 } },
   pricing: lang === 'fr' ? {} : { cardmarket: { updated: '2026-12-12', trend: 120.5, avg7: 110, avg30: 100, low: 90, 'avg30-holo': 150 } } });
@@ -61,7 +72,12 @@ const mock = http.createServer((req, res) => {
     res.setHeader('Content-Type', 'text/x-component');
     return res.end(items.map((it, i) => `${i}:["$","div",null,{"productItem":${JSON.stringify(it)}}]`).join('\n'));
   }
-  if (req.url === '/fr/cards/swsh3-136') return res.end(JSON.stringify(card('fr')));
+  if (req.url === '/fr/cards/swsh3-136') return res.end(JSON.stringify({ ...card('fr'), dexId: [6] }));
+  if (req.url === '/ja/cards/SV2a-201') return res.end(JSON.stringify({ id: 'SV2a-201', localId: '201', name: 'リザードンex', dexId: [6], image: 'https://assets.tcgdex.net/ja/SV/SV2a/201',
+    set: { name: 'ポケモンカード151', cardCount: { official: 165 } }, variants: { normal: false, holo: true, reverse: false }, pricing: { cardmarket: { avg30: 336.49, trend: 319.19, 'trend-holo': 0 } } }));
+  if (req.url.startsWith('/fr/cards?dexId=eq:6')) return res.end(JSON.stringify([{ name: 'Dracaufeu obscur' }, { name: 'Dracaufeu' }]));
+  if (req.url.startsWith('/en/cards?dexId=eq:6')) return res.end(JSON.stringify([{ name: 'Charizard' }]));
+  if (req.url.startsWith('/ja/cards?dexId=eq:6')) return res.end(JSON.stringify([{ id: 'SV2a-201', localId: '201', name: 'リザードンex' }]));
   if (req.url === '/en/cards/swsh3-136') return res.end(JSON.stringify(card('en')));
   res.statusCode = 404; res.end('{}');
 }).listen(0, async () => {
@@ -130,8 +146,15 @@ const mock = http.createServer((req, res) => {
     [s] = await call('/api/settings', { scanMinutes: 1 }, 'PATCH'); assert.strictEqual(s, 400, 'intervalle minimum 2 min');
     [s] = await call('/api/settings', { shipIn: '' }, 'PATCH'); assert.strictEqual(s, 400);
 
+    // cartes japonaises
+    [s, b] = await call('/api/search?q=drac&lang=ja'); assert.strictEqual(b[0]?.id, 'SV2a-201', 'recherche japonaise par nom français'); assert.strictEqual(b[0].lang, 'ja');
+    [s, b] = await call('/api/cards', { id: 'SV2a-201', lang: 'ja', watch: true });
+    assert.deepStrictEqual([b.name, b.nameEn, b.nameJa, b.lang, b.price.ref, b.setTotal], ['Dracaufeu ex', 'Charizard ex', 'リザードンex', 'ja', 336.49, 165]);
+    [s] = await call('/api/cards', { id: 'SV2a-201', lang: 'de' }); assert.strictEqual(s, 400);
+    await call('/api/cards/SV2a-201', {}, 'DELETE');
+
     // flux : toutes les nouvelles annonces
-    [s, b] = await call('/api/settings', { feedOn: true, feedMinutes: 30 }, 'PATCH'); assert.strictEqual(b.feedOn, true);
+    [s, b] = await call('/api/settings', { feedOn: true, feedMinutes: 30, quietOn: false }, 'PATCH'); assert.strictEqual(b.feedOn, true);
     await new Promise((r) => setTimeout(r, 3000));
     [s, b] = await call('/api/state');
     assert.ok(b.feed.ok, 'flux OK : ' + b.feed.error);
@@ -142,6 +165,8 @@ const mock = http.createServer((req, res) => {
     await call('/api/feed', {}); await new Promise((r) => setTimeout(r, 1500));
     [s, b] = await call('/api/state'); assert.strictEqual(b.feed.read, 0, 'annonces déjà lues non retraitées');
     [s] = await call('/api/settings', { feedMinutes: 0 }, 'PATCH'); assert.strictEqual(s, 400);
+    [s, b] = await call('/api/settings', { quietOn: true, quietStart: 22, quietEnd: 6 }, 'PATCH'); assert.deepStrictEqual([b.quietOn, b.quietStart, b.quietEnd], [true, 22, 6]);
+    [s] = await call('/api/settings', { quietEnd: 24 }, 'PATCH'); assert.strictEqual(s, 400, 'heure invalide refusée');
 
     // achats / ventes
     [s, b] = await call('/api/trades', { label: 'Dracaufeu VMAX', cardKey: 'swsh3-136', buyPrice: 35.2 });

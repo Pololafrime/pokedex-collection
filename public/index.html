@@ -194,6 +194,9 @@ svg.spark{width:100%;height:120px;display:block;filter:drop-shadow(0 0 6px rgba(
         <label>Scan des cartes surveillées toutes les (min)<input name="scanMinutes" type="number" step="1" min="2"></label>
         <label>Flux : toutes les nouvelles annonces<span><input name="feedOn" type="checkbox" style="min-height:0;width:22px;height:22px;vertical-align:middle"> activé</span></label>
         <label>Lecture du flux toutes les (min)<input name="feedMinutes" type="number" step="1" min="1"></label>
+        <label>Pause la nuit<span><input name="quietOn" type="checkbox"> activée</span></label>
+        <label>Pause de (heure)<input name="quietStart" type="number" step="1" min="0" max="23"></label>
+        <label>jusqu'à (heure)<input name="quietEnd" type="number" step="1" min="0" max="23"></label>
       </form>
       <p class="mute" id="trafficEst"></p>
       <p class="mute msg" id="feesMsg" role="status"></p>
@@ -244,6 +247,7 @@ svg.spark{width:100%;height:120px;display:block;filter:drop-shadow(0 0 6px rgba(
   <section id="v-ajouter" data-view class="hidden">
     <form class="bar" id="searchForm">
       <input id="q" type="search" placeholder="Nom de la carte en français, ex. Dracaufeu" aria-label="Rechercher une carte" autocomplete="off">
+      <select id="lang" aria-label="Langue de la carte"><option value="fr">Française</option><option value="ja">Japonaise</option></select>
       <select id="variant" aria-label="Version"><option value="normal">Normale / holo</option><option value="reverse">Reverse</option></select>
       <button>Rechercher</button>
     </form>
@@ -286,7 +290,8 @@ const K = (c) => c.key || c.id;
 const ref = (c) => c?.refPerso ?? c?.price?.ref ?? c?.price?.trend ?? null; // cote perso > moyenne 30 j
 const move = (c) => c.price?.avg7 && c.price?.trend ? (c.price.trend - c.price.avg7) / c.price.avg7 : null;
 const num = (c) => `${c.localId}${c.setTotal ? '/' + c.setTotal : ''}`;
-const label = (c) => `${c.name} ${num(c)}${c.variant === 'reverse' ? ' reverse' : ''}`;
+const label = (c) => `${c.name} ${num(c)}${c.variant === 'reverse' ? ' reverse' : ''}${c.lang === 'ja' ? ' jap' : ''}`;
+const tags = (c) => `${c.variant === 'reverse' ? '<span class="tag">Reverse</span> ' : ''}${c.lang === 'ja' ? '<span class="tag p">JAP</span>' : ''}`;
 const fee = () => S.settings;
 const buyCost = (p, f) => p + (f ?? p * fee().buyFeePct / 100 + fee().buyFeeFixed) + fee().shipIn; // prix payé tout compris (frais Vinted réels si connus)
 const resaleNet = (c) => { const r = ref(c); return r == null ? null : r * (1 - fee().sellFeePct / 100) - fee().shipOut; }; // encaissé à la revente
@@ -314,7 +319,7 @@ function tile(c, mode) {
   return `<article class="c" data-key="${esc(K(c))}">
     <img src="${img(c)}" alt="${esc(c.name)}" loading="lazy" data-open>
     <button class="fav" data-fav aria-pressed="${c.fav}" aria-label="${c.fav ? 'Ne plus surveiller' : 'Surveiller'}">${c.fav ? '♥' : '♡'}</button>
-    <h3>${esc(c.name)} ${c.variant === 'reverse' ? '<span class="tag">Reverse</span>' : ''}</h3>
+    <h3>${esc(c.name)} ${tags(c)}</h3>
     <div class="meta">${esc(c.setName)} · ${esc(num(c))}${c.qty ? ' · ×' + esc(c.qty) : ' · pas possédée'}</div>
     <div class="price"><b>${eur(ref(c))}</b>${c.refPerso != null ? '<span class="tag p">cote perso</span>' : m == null ? '' : `<span class="${m >= 0 ? 'up' : 'down'}" title="Tendance vs moyenne 7 j">${m >= 0 ? '▲' : '▼'} ${Math.abs(m * 100).toFixed(1)} %</span>`}</div>
     ${mode === 'watch' ? `<div class="meta">${c.maxBuy != null ? 'Achat max ' + eur(c.maxBuy) + ' · ' : ''}${deals.length} annonce(s)${best?.net > 0 ? ` · <b class="up">meilleure marge ${sgn(best.net)}</b>` : ''}</div>${links(c)}` : ''}
@@ -350,8 +355,9 @@ function render() {
   for (const [k, v] of Object.entries(fee())) if (fe.elements[k] && document.activeElement !== fe.elements[k]) fe.elements[k][fe.elements[k].type === 'checkbox' ? 'checked' : 'value'] = v;
   $('#feeLine').textContent = `Marge nette = cote × (1 − ${fee().sellFeePct} % commission) − ${eur(fee().shipOut)} de port à la revente, moins le prix payé + frais Vinted (réels quand Vinted les affiche, sinon ${fee().buyFeePct} % + ${eur(fee().buyFeeFixed)}) + ${eur(fee().shipIn)} de port.`;
   const T = S.traffic && S.traffic.month === today().slice(0, 7) ? S.traffic : null, favs = Object.values(S.cards).filter((c) => c.fav).length;
-  const per = T && T.searches ? T.bytes / T.searches : 550e3; // ~550 Ko par recherche mesurés sur vinted.fr
-  $('#trafficEst').textContent = `Estimation : ${favs} carte(s) surveillée(s) × une recherche toutes les ${fee().scanMinutes} min ${fee().feedOn ? ` + flux toutes les ${fee().feedMinutes} min` : ''} ≈ ${(per * (favs * 43200 / fee().scanMinutes + (fee().feedOn ? 43200 / fee().feedMinutes : 0)) / 1e9).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Go de proxy par mois (${T && T.searches ? 'moyenne mesurée : ' + Math.round(per / 1e3) + ' Ko par recherche' : 'environ 550 Ko par recherche'}).`;
+  const per = T && T.searches ? T.bytes / T.searches : 750e3; // ~0,75 Mo par recherche mesurés sur vinted.fr
+  const qh = fee().quietOn && fee().quietStart !== fee().quietEnd ? (fee().quietEnd - fee().quietStart + 24) % 24 : 0, active = 1 - qh / 24;
+  $('#trafficEst').textContent = `Estimation : ${favs} carte(s) surveillée(s) × une recherche toutes les ${fee().scanMinutes} min ${fee().feedOn ? ` + flux toutes les ${fee().feedMinutes} min` : ''} ${qh ? `, pause de ${fee().quietStart} h à ${fee().quietEnd} h` : ''} ≈ ${(per * active * (favs * 43200 / fee().scanMinutes + (fee().feedOn ? 43200 / fee().feedMinutes : 0)) / 1e9).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Go de proxy par mois (${T && T.searches ? 'moyenne mesurée : ' + Math.round(per / 1e3) + ' Ko par recherche' : 'environ 750 Ko par recherche'}).`;
   renderDeals(deals);
   renderTrades();
   notify(deals);
@@ -366,6 +372,7 @@ function marginHtml(x) {
 function renderDeals(all) {
   const sc = S.scan;
   $('#scanInfo').textContent = S.scanning ? 'Scan Vinted en cours…'
+    : sc?.paused ? `Scan en pause la nuit (jusqu'à ${fee().quietEnd} h) · « Scanner maintenant » reste possible`
     : !sc ? 'Scan Vinted automatique : démarre quelques secondes après le lancement du serveur.'
     : !sc.favs ? 'Scan Vinted : surveille au moins une carte pour lancer la recherche.'
     : sc.ok ? `Vinted scanné ${ago(sc.lastRun)} · ${sc.favs} carte(s) surveillée(s) · prochain scan ${new Date(sc.nextRun).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`
@@ -377,6 +384,7 @@ function renderDeals(all) {
   const fd = S.feed;
   $('#feedInfo').textContent = !fee().feedOn ? 'Flux « toutes les nouvelles annonces » désactivé (à activer dans Réglages des frais).'
     : S.feeding ? 'Flux : lecture des nouvelles annonces…'
+    : fd?.paused ? `Flux en pause la nuit (jusqu'à ${fee().quietEnd} h).`
     : !fd || fd.ok == null ? 'Flux activé : première lecture dans quelques secondes.'
     : fd.ok ? `Flux lu ${ago(fd.lastRun)} : ${fd.read} nouvelle(s) annonce(s), ${fd.identified} carte(s) reconnue(s), ${fd.added} rentable(s)${fd.totals ? ` · depuis le début : ${fd.totals.read} lues, ${fd.totals.identified} reconnues, ${fd.totals.added} rentables` : ''}${fd.saturated ? ' · ⚠️ des annonces ont pu passer entre deux lectures : réduis l\'intervalle du flux' : ''}`
     : `⚠️ Flux en échec : ${fd.error}`;
@@ -460,8 +468,8 @@ function openCard(key) {
   $('#dlgBody').innerHTML = `<div class="dlg">
     <img src="${img(c, 'high')}" alt="${esc(c.name)}">
     <div>
-      <h2 style="font-size:32px">${esc(c.name)} ${c.variant === 'reverse' ? '<span class="tag">Reverse</span>' : ''}</h2>
-      <div class="mute">${esc(c.setName)} · ${esc(num(c))}${c.rarity ? ' · ' + esc(c.rarity) : ''}${c.nameEn ? ' · EN : ' + esc(c.nameEn) : ''}</div>
+      <h2 style="font-size:32px">${esc(c.name)} ${tags(c)}</h2>
+      <div class="mute">${esc(c.setName)} · ${esc(num(c))}${c.rarity ? ' · ' + esc(c.rarity) : ''}${c.nameJa ? ' · JP : ' + esc(c.nameJa) : ''}${c.nameEn ? ' · EN : ' + esc(c.nameEn) : ''}</div>
       <div class="kv"><div><small>Moyenne 30 j</small><b>${eur(p.avg30 ?? p.ref)}</b></div><div><small>Moy. 7 j</small><b>${eur(p.avg7)}</b></div>
         <div><small>Moy. 1 j</small><b>${eur(p.avg1)}</b></div><div><small>Tendance</small><b>${eur(p.trend)}</b></div><div><small>Plus bas</small><b>${eur(p.low)}</b></div>
         <div><small>Revente nette</small><b>${eur(resaleNet(c))}</b></div></div>
@@ -554,7 +562,7 @@ document.addEventListener('click', async (e) => {
 ['#filter', '#sort', '#pct', '#fSite', '#fCard', '#fMin', '#fSort', '#fNew', '#fSus'].forEach((s) => $(s).addEventListener(s === '#filter' ? 'input' : 'change', render));
 
 $('#fees').addEventListener('change', async () => {
-  try { S.settings = await api('/api/settings', { method: 'PATCH', body: { ...Object.fromEntries(new FormData($('#fees'))), feedOn: $('#fees').elements.feedOn.checked } }); $('#feesMsg').textContent = 'Frais enregistrés, marges recalculées.'; render(); }
+  try { S.settings = await api('/api/settings', { method: 'PATCH', body: { ...Object.fromEntries(new FormData($('#fees'))), feedOn: $('#fees').elements.feedOn.checked, quietOn: $('#fees').elements.quietOn.checked } }); $('#feesMsg').textContent = 'Frais enregistrés, marges recalculées.'; render(); }
   catch (e) { $('#feesMsg').textContent = 'Erreur : ' + e.message; }
 });
 
@@ -593,11 +601,11 @@ $('#searchForm').onsubmit = async (e) => {
   const q = $('#q').value.trim(); if (q.length < 2) return;
   $('#searchMsg').textContent = 'Recherche…'; $('#gSearch').innerHTML = '';
   try {
-    const res = await api('/api/search?q=' + encodeURIComponent(q));
-    $('#searchMsg').textContent = res.length ? `${res.length} carte(s). « Collection » = tu la possèdes ; « Surveiller » = le serveur cherche les bonnes affaires sur Vinted.` : 'Aucune carte trouvée. Essaie le nom français exact.';
+    const res = await api('/api/search?q=' + encodeURIComponent(q) + ($('#lang').value === 'ja' ? '&lang=ja' : ''));
+    $('#searchMsg').textContent = res.length ? `${res.length} carte(s). « Collection » = tu la possèdes ; « Surveiller » = le serveur cherche les bonnes affaires sur Vinted.` : ($('#lang').value === 'ja' ? 'Aucune carte japonaise trouvée. Tape le nom français du Pokémon (ex. Dracaufeu) ou l\'identifiant de la carte (ex. SV2a-201).' : 'Aucune carte trouvée. Essaie le nom français exact.');
     $('#gSearch').innerHTML = res.map((c) => `<article class="c"><img src="${img(c)}" alt="${esc(c.name)}" loading="lazy">
-      <h3>${esc(c.name)}</h3><div class="meta">${esc(c.id)}</div>
-      <div class="two"><button class="sm" data-add="${esc(c.id)}">Collection</button><button class="sm ghost" data-add="${esc(c.id)}" data-watch="1">Surveiller</button></div></article>`).join('');
+      <h3>${esc(c.name)} ${c.lang === 'ja' ? '<span class="tag p">JAP</span>' : ''}</h3><div class="meta">${esc(c.id)}</div>
+      <div class="two"><button class="sm" data-add="${esc(c.id)}" data-lang="${esc(c.lang || 'fr')}">Collection</button><button class="sm ghost" data-add="${esc(c.id)}" data-lang="${esc(c.lang || 'fr')}" data-watch="1">Surveiller</button></div></article>`).join('');
   } catch (err) { $('#searchMsg').textContent = 'Erreur : ' + err.message; }
 };
 $('#gSearch').onclick = async (e) => {
@@ -605,7 +613,7 @@ $('#gSearch').onclick = async (e) => {
   e.stopPropagation();
   const txt = b.textContent; b.disabled = true; b.textContent = 'Ajout…';
   try {
-    const c = await api('/api/cards', { method: 'POST', body: { id: b.dataset.add, variant: $('#variant').value, watch: !!b.dataset.watch } });
+    const c = await api('/api/cards', { method: 'POST', body: { id: b.dataset.add, variant: $('#variant').value, watch: !!b.dataset.watch, lang: b.dataset.lang || 'fr' } });
     S.cards[K(c)] = c; b.textContent = b.dataset.watch ? 'Surveillée ✓' : `${txt} ✓ ×${c.qty}`; render();
   } catch (err) { b.textContent = 'Erreur : ' + err.message; }
   b.disabled = false;

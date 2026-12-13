@@ -16,7 +16,7 @@ const REFRESH_HOURS = Math.min(+process.env.REFRESH_HOURS || 12, 500); // setInt
 const DEAL_TTL_DAYS = +process.env.DEAL_TTL_DAYS || 3; // annonce absente des scans depuis N jours = vendue/retirée
 
 // Frais par défaut (modifiables dans la page) : Vinted 5 % + 0,70 € côté acheteur, Cardmarket 5 % côté vendeur.
-const DEFAULT_SETTINGS = { buyFeePct: 5, buyFeeFixed: 0.7, shipIn: 3, sellFeePct: 5, shipOut: 2, scanMinutes: Math.max(+process.env.SCAN_MINUTES || 15, 2), feedOn: false, feedMinutes: 3 };
+const DEFAULT_SETTINGS = { buyFeePct: 5, buyFeeFixed: 0.7, shipIn: 3, sellFeePct: 5, shipOut: 2, scanMinutes: Math.max(+process.env.SCAN_MINUTES || 15, 2), feedOn: false, feedMinutes: 3, quietOn: true, quietStart: 1, quietEnd: 7 };
 
 // ---------- stockage ----------
 let db = { cards: {}, deals: [], hidden: [], trades: [], settings: { ...DEFAULT_SETTINGS }, lastRefresh: null };
@@ -53,11 +53,14 @@ const tcg = async (p) => {
 function pickPrice(cm, variant = 'normal', variants = null) {
   if (!cm) return null;
   const holoOnly = variants && variants.normal === false && variants.reverse === false;
-  const s = variant === 'reverse' || holoOnly ? '-holo' : '';
-  const g = (k) => cm[k + s] ?? null;
-  const ref = g('avg30') ?? g('trend') ?? g('avg');
-  if (ref == null) return null;
-  return { ref, trend: g('trend'), avg30: g('avg30'), avg7: g('avg7'), avg1: g('avg1'), low: g('low'), updated: cm.updated || null };
+  const g = (s, k) => cm[k + s] || null; // 0 = pas de donnée
+  const build = (s) => {
+    const ref = g(s, 'avg30') ?? g(s, 'trend') ?? g(s, 'avg');
+    return ref == null ? null : { ref, trend: g(s, 'trend'), avg30: g(s, 'avg30'), avg7: g(s, 'avg7'), avg1: g(s, 'avg1'), low: g(s, 'low'), updated: cm.updated || null };
+  };
+  if (variant === 'reverse') return build('-holo'); // jamais de prix reverse inventé
+  // Holo seule : la cote est sur « -holo » pour les cartes FR/EN (Gold Star…), sur les champs de base pour les japonaises.
+  return holoOnly ? build('-holo') ?? build('') : build('');
 }
 
 // Les cartes FR partagent l'id (et le produit Cardmarket) des EN : la fiche EN donne le nom anglais
@@ -67,7 +70,24 @@ async function enCard(id) {
   if (!enCache.has(id)) enCache.set(id, tcg('/en/cards/' + encodeURIComponent(id)).catch(() => null));
   return enCache.get(id);
 }
-async function fetchCard(id) {
+// Nom de base d'un Pokémon (FR ou EN) depuis son numéro de Pokédex : le plus court des noms de ses cartes (« Dracaufeu »).
+const dexNames = new Map();
+async function dexName(lang, dex) {
+  const k = lang + dex;
+  if (!dexNames.has(k)) dexNames.set(k, tcg(`/${lang}/cards?dexId=eq:${dex}&pagination:itemsPerPage=20`)
+    .then((l) => l.map((c) => c.name).sort((a, b) => a.length - b.length)[0] || null).catch(() => null));
+  return dexNames.get(k);
+}
+async function fetchCardJa(id) {
+  const ja = await tcg('/ja/cards/' + encodeURIComponent(id));
+  const dex = (ja.dexId || [])[0], suffix = (String(ja.name).match(/(ex|EX|GX|VMAX|VSTAR|V|BREAK)$/) || [''])[0];
+  const [fr, en] = dex ? await Promise.all([dexName('fr', dex), dexName('en', dex)]) : [null, null];
+  return { id: ja.id, lang: 'ja', name: fr ? `${fr}${suffix ? ' ' + suffix : ''}` : ja.name, nameJa: ja.name, nameEn: en ? `${en}${suffix ? ' ' + suffix : ''}` : null,
+    localId: ja.localId, rarity: ja.rarity || '', image: ja.image || null, setName: ja.set?.name || '', setTotal: ja.set?.cardCount?.official || null,
+    variants: ja.variants || null, cm: ja.pricing?.cardmarket || null };
+}
+async function fetchCard(id, lang = 'fr') {
+  if (lang === 'ja') return fetchCardJa(id);
   const fr = await tcg('/fr/cards/' + encodeURIComponent(id));
   const en = await enCard(id);
   return {
@@ -94,7 +114,7 @@ async function refreshAll() {
   try {
     for (const card of Object.values(db.cards)) {
       try {
-        const f = await fetchCard(card.id);
+        const f = await fetchCard(card.id, card.lang);
         applyPrice(card, pickPrice(f.cm, card.variant, f.variants));
         card.image = f.image || card.image; card.variants = f.variants || card.variants; card.nameEn = f.nameEn || card.nameEn;
       } catch (e) { console.warn('prix', card.key || card.id, e.message); }
@@ -282,6 +302,7 @@ async function vintedSearch(text, priceTo) {
 const norm = (s) => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 // Bruit : lots, produits scellés, faux, et cartes gradées (leur prix n'a rien à voir avec la cote d'une carte brute).
 const NOISE = /\b(lots?|booster|display|etb|coffret|proxy|fake|custom|classeur|pochette|sleeves?|jumbo|figurine|peluche|replique|reproduction|psa|pca|cgc|bgs|nova|sfg|ccc|collect ?aura|gradee?s?|graded|slab)\b/;
+const JP = /\b(jap|japs|japon|japonaise?s?|japanese|jp|jpn)\b/;
 const nameWords = (name) => norm(name || '').replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length > 2);
 // Une annonce correspond si : tous les mots du nom FR ou EN, pas de bruit, bonne variante, et aucun AUTRE numéro de carte.
 // Renvoie false (rejet), 'sure' (numéro présent et identique) ou 'unsure' (aucun numéro dans le titre : à vérifier).
@@ -290,6 +311,7 @@ function matches(card, title) {
   if (NOISE.test(t)) return false;
   const okName = [card.name, card.nameEn].some((n) => { const w = nameWords(n); return w.length && w.every((x) => t.includes(x)); });
   if (!okName || (card.variant === 'reverse') !== /\breverse\b/.test(t)) return false;
+  if ((card.lang === 'ja') !== JP.test(t)) return false; // carte japonaise ⇔ annonce qui le précise (prix différents)
   const n = parseInt(card.localId, 10);
   if (isNaN(n)) return 'unsure';
   for (const m of t.matchAll(/(\d{1,3})\s*\/\s*(\d{1,3})(?!\d)/g)) // « 12/106 » : numéro et total de l'extension doivent coller
@@ -324,11 +346,15 @@ async function scanCard(c) {
   await sleep(3000 + Math.random() * 2000); // rythme humain entre deux recherches
   return added;
 }
-async function scanVinted() {
+async function scanVinted(force = false) {
   if (scanning) return;
   scanning = true; clearTimeout(scanTimer);
+  if (!force && inQuiet()) { // pause nocturne : on repasse dans 10 min
+    db.scan = { ...(db.scan || {}), paused: true, nextRun: new Date(Date.now() + 6e5).toISOString() };
+    scanning = false; scanTimer = setTimeout(scanVinted, 6e5); return;
+  }
   const favs = Object.values(db.cards).filter((c) => c.fav);
-  const st = db.scan = { ...(db.scan || {}), lastRun: new Date().toISOString(), favs: favs.length };
+  const st = db.scan = { ...(db.scan || {}), paused: false, lastRun: new Date().toISOString(), favs: favs.length };
   let added = 0;
   try {
     for (const c of favs) added += await scanCard(c);
@@ -374,7 +400,7 @@ async function fullCard(id) {
 // Identifie la carte d'une annonce : il faut un « numéro/total » ET le nom (FR ou EN) dans le titre.
 async function identify(title) {
   const t = norm(title);
-  if (NOISE.test(t)) return null;
+  if (NOISE.test(t) || JP.test(t)) return null; // shortcut: flux limité aux cartes FR/EN, à étendre aux japonaises si besoin
   const idx = await getIndex();
   for (const m of t.matchAll(/(?<!\d)(\d{1,3})\s*\/\s*(\d{1,3})(?!\d)/g)) {
     const n = +m[1], total = +m[2];
@@ -390,15 +416,25 @@ async function identify(title) {
   }
   return null;
 }
+// Pause nocturne : pas de scan automatique entre quietStart et quietEnd (heure de Paris), pour économiser le proxy.
+const TZ = process.env.TZ_NAME || 'Europe/Paris';
+function inQuiet(now = new Date()) {
+  const { quietOn, quietStart: a, quietEnd: b } = db.settings;
+  if (!quietOn || a === b) return false;
+  const h = +new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: 'numeric', hourCycle: 'h23' }).formatToParts(now).find((x) => x.type === 'hour').value;
+  return a < b ? h >= a && h < b : h >= a || h < b;
+}
 const netMargin = (ref, price, fee) => { const s = db.settings; return ref * (1 - s.sellFeePct / 100) - s.shipOut - (price + (fee ?? price * s.buyFeePct / 100 + s.buyFeeFixed) + s.shipIn); };
 
 let feedTimer = null, feeding = false;
-async function scanFeed() {
+async function scanFeed(force = false) {
   if (feeding) return;
   feeding = true; clearTimeout(feedTimer);
-  const st = db.feed = { ...(db.feed || {}), lastRun: new Date().toISOString() };
+  const st = db.feed = { ...(db.feed || {}) };
   try {
-    if (!db.settings.feedOn) { st.ok = null; return; }
+    st.paused = !force && inQuiet();
+    if (!db.settings.feedOn || st.paused) { if (!db.settings.feedOn) st.ok = null; return; }
+    st.lastRun = new Date().toISOString();
     const seen = new Set(db.feedSeen || []);
     const items = await vintedSearch('pokemon', null);
     const fresh = items.filter((it) => !seen.has(String(it.id)));
@@ -422,12 +458,12 @@ async function scanFeed() {
     console.warn('flux Vinted', e.message);
   } finally {
     const wait = db.settings.feedMinutes * (st.backoff || 1) * 6e4 * (0.85 + Math.random() * 0.3);
-    st.nextRun = db.settings.feedOn ? new Date(Date.now() + wait).toISOString() : null;
+    st.nextRun = db.settings.feedOn ? new Date(Date.now() + (st.paused ? 6e5 : wait)).toISOString() : null;
     // Les annonces du flux ne sont vues qu'une fois : elles expirent au bout de 24 h.
     db.deals = db.deals.filter((d) => d.source !== 'flux' || Date.now() - Date.parse(d.firstSeen) < 864e5);
     save();
     feeding = false;
-    feedTimer = setTimeout(scanFeed, db.settings.feedOn ? wait : 6e4);
+    feedTimer = setTimeout(scanFeed, !db.settings.feedOn ? 6e4 : st.paused ? 6e5 : wait);
   }
 }
 
@@ -490,6 +526,19 @@ async function handle(req, res) {
       query: `pokemon ${c.name} ${c.localId}${c.setTotal ? '/' + c.setTotal : ''}${c.variant === 'reverse' ? ' reverse' : ''}`,
     })));
 
+  if (req.method === 'GET' && p === '/api/search' && url.searchParams.get('lang') === 'ja') {
+    // Nom tapé en français → numéro(s) de Pokédex → cartes japonaises de ce Pokémon. Un identifiant (« SV2a-201 ») marche aussi.
+    const q = (url.searchParams.get('q') || '').trim();
+    if (q.length < 2) return send(res, 200, []);
+    if (/^[A-Za-z0-9.]+-[A-Za-z0-9]+$/.test(q)) { const c = await tcg('/ja/cards/' + encodeURIComponent(q)).catch(() => null); return send(res, 200, c ? [{ id: c.id, name: c.name, localId: c.localId, image: c.image || null, lang: 'ja' }] : []); }
+    const fr = (await tcg('/fr/cards?name=' + encodeURIComponent(q) + '&pagination:itemsPerPage=5')).slice(0, 4);
+    const dex = new Set();
+    for (const c of fr) { const d = await tcg('/fr/cards/' + encodeURIComponent(c.id)).catch(() => null); for (const x of d?.dexId || []) dex.add(x); if (dex.size >= 2) break; }
+    const out = [];
+    for (const d of dex) for (const c of await tcg(`/ja/cards?dexId=eq:${d}`).catch(() => [])) out.push({ id: c.id, name: c.name, localId: c.localId, image: c.image || null, lang: 'ja' });
+    return send(res, 200, out.slice(0, 60));
+  }
+
   if (req.method === 'GET' && p === '/api/search') {
     const q = (url.searchParams.get('q') || '').trim();
     if (q.length < 2) return send(res, 200, []);
@@ -503,14 +552,15 @@ async function handle(req, res) {
 
   // Ajout : à la collection (qté +1) ou seulement en surveillance (watch: qté 0, favori).
   if (req.method === 'POST' && p === '/api/cards') {
-    const { id, variant = 'normal', watch = false } = await readBody(req);
+    const { id, variant = 'normal', watch = false, lang = 'fr' } = await readBody(req);
     if (typeof id !== 'string' || !/^[\w.\-]+$/.test(id)) return send(res, 400, { error: 'id invalide' });
+    if (!['fr', 'ja'].includes(lang)) return send(res, 400, { error: 'langue invalide' });
     if (!['normal', 'reverse'].includes(variant)) return send(res, 400, { error: 'variante invalide' });
     const key = keyOf(id, variant);
     const ex = db.cards[key];
     if (ex) { if (watch) ex.fav = true; else ex.qty++; save(); return send(res, 200, ex); }
-    const { cm, ...f } = await fetchCard(id);
-    const card = { ...f, key, variant, price: null, qty: watch ? 0 : 1, fav: !!watch, paid: null, refPerso: null, maxBuy: null,
+    const { cm, ...f } = await fetchCard(id, lang);
+    const card = { ...f, key, variant, lang, price: null, qty: watch ? 0 : 1, fav: !!watch, paid: null, refPerso: null, maxBuy: null,
       condition: 'NM', added: new Date().toISOString() };
     applyPrice(card, pickPrice(cm, variant, f.variants));
     db.cards[key] = card; save();
@@ -542,7 +592,8 @@ async function handle(req, res) {
   if (req.method === 'PATCH' && p === '/api/settings') {
     const b = await readBody(req);
     for (const k of Object.keys(DEFAULT_SETTINGS)) if (k in b) {
-      if (k === 'feedOn') { db.settings.feedOn = b.feedOn === true || b.feedOn === 'on' || b.feedOn === 'true'; continue; }
+      if (k === 'feedOn' || k === 'quietOn') { db.settings[k] = b[k] === true || b[k] === 'on' || b[k] === 'true'; continue; }
+      if (k === 'quietStart' || k === 'quietEnd') { const h = num(b[k]); if (!Number.isInteger(h) || h < 0 || h > 23) return send(res, 400, { error: k + ' invalide' }); db.settings[k] = h; continue; }
       const v = money(b[k]); if (v == null || v > 1000 || (k === 'scanMinutes' && v < 2) || (k === 'feedMinutes' && v < 1)) return send(res, 400, { error: k + ' invalide' }); db.settings[k] = v;
     }
     save();
@@ -609,8 +660,8 @@ async function handle(req, res) {
     return send(res, 200, { count: db.deals.length, added });
   }
 
-  if (req.method === 'POST' && p === '/api/scan') { scanVinted(); return send(res, 202, { started: true }); }
-  if (req.method === 'POST' && p === '/api/feed') { scanFeed(); return send(res, 202, { started: true }); }
+  if (req.method === 'POST' && p === '/api/scan') { scanVinted(true); return send(res, 202, { started: true }); } // manuel : même la nuit
+  if (req.method === 'POST' && p === '/api/feed') { scanFeed(true); return send(res, 202, { started: true }); }
 
   if (req.method === 'POST' && p === '/api/deals/hide') {
     const u = httpsUrl((await readBody(req)).url);
@@ -636,4 +687,4 @@ if (require.main === module) {
   backup(); setInterval(backup, 36e5);
 }
 
-module.exports = { pickPrice, applyPrice, mergeDeals, matches, parseCatalog, identify, _db: () => db };
+module.exports = { pickPrice, applyPrice, mergeDeals, matches, parseCatalog, identify, inQuiet, _db: () => db };

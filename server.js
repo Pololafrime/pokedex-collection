@@ -146,7 +146,12 @@ const ownedKey = (c) => keyOf(c.id, c.variant);
 const COND = { nm: 'NM', m: 'M', mint: 'M', e: 'EX', ex: 'EX', g: 'GD', gd: 'GD', lp: 'LP', p: 'PO', po: 'PO', poor: 'PO', pl: 'PL' };
 const PROMO_SET = { SVP: 'svp', SWSH: 'swshp', BW: 'bwp', XY: 'xyp', SM: 'smp' };
 const compact = (x) => norm(x ?? '').replace(/[^a-z0-9]/g, '');
-const sameNum = (a, b) => compact(a).replace(/^0+(?=\d)/, '') === compact(b).replace(/^0+(?=\d)/, '');
+const sameNum = (a, b, promo = false) => {
+  const x = compact(a).replace(/^0+(?=\d)/, ''), y = compact(b).replace(/^0+(?=\d)/, '');
+  if (x === y) return true;
+  // Promos : TCGdex numérote « BW74 », « SWSH144 »… alors que le tableur peut dire 74 ou 144.
+  return promo && /^\d+$/.test(y) && x.replace(/^[a-z]+0*/, '') === y;
+};
 const nameOk = (row, card) => { const w = nameWords(row); const c = compact(card); return w.length > 0 && w.every((x) => c.includes(compact(x))); };
 
 // Lit une ligne du tableur : langue, version, état, et tout indice d'extension/numéro (lien Cardmarket, « (sv2a 201) », « 109/108 », SVP053…).
@@ -159,7 +164,8 @@ function parseImportRow(r) {
   const paren = lien.match(/\(([A-Za-z0-9]+)\s+([A-Za-z]*\d+[a-z]?)\)/); // « Dracaufeu ex (sv2a 201) »
   const tok = (lien.split('?')[0].split('/').pop() || '').split('-').pop(); // « sv2a200 », « SVP053 », « DEX109 »
   if (paren) { out.code = paren[1]; out.num ||= paren[2]; }
-  else if (out.lang === 'ja' && /^[A-Za-z]+\d*[A-Za-z]?\d{3}$/.test(tok)) { out.code = tok.slice(0, -3); out.num ||= tok.slice(-3); }
+  else if (out.lang === 'ja' && /^[A-Za-z]+\d*[A-Za-z]?\d{3}$/.test(tok)) { out.code = tok.slice(0, -3); out.num = tok.slice(-3); } // le lien Cardmarket fait foi
+  out.urlNum = (tok.match(/(\d+)$/) || [])[1] || null; // dernier recours si le numéro tapé est faux
   const mp = tok.match(/(SVP|SWSH|BW|XY|SM)(\d+)$/i);
   if (!mn && mp) { out.promo = PROMO_SET[mp[1].toUpperCase()]; out.num ||= mp[2]; }
   else if (!mn && !out.code && /promo|black ?star/i.test(out.serie)) { // « xy black star promo » : extension promo de l'époque
@@ -174,14 +180,24 @@ async function resolveImportRow(r) {
   if (!p.num) return { ...p, status: 'introuvable', reason: 'pas de numéro de carte' };
   let sets = [];
   const all = await setsOf(p.lang);
-  if (p.code) sets = all.filter((x) => compact(x.id) === compact(p.code));
+  if (/celebration/i.test(norm(p.serie))) sets = all.filter((x) => /celebration/.test(norm(x.name))); // réimpressions ≠ originaux
+  else if (p.code) sets = all.filter((x) => compact(x.id) === compact(p.code));
   else if (p.promo) sets = all.filter((x) => x.id === p.promo);
   else if (p.total && /^\d+$/.test(p.total)) sets = all.filter((x) => +x.cardCount?.official === +p.total);
   if (!sets.length && p.serie) sets = all.filter((x) => compact(x.name) && (compact(p.serie).includes(compact(x.name)) || compact(x.name).includes(compact(p.serie))));
-  const found = [];
-  for (const st of sets.slice(0, 25)) {
-    const full = await setOf(p.lang, st.id).catch(() => null);
-    for (const c of full?.cards || []) if (sameNum(c.localId, p.num)) found.push({ ...c, setName: full.name, setId: full.id });
+  const look = async (num) => {
+    const out = [];
+    for (const st of sets.slice(0, 25)) {
+      const full = await setOf(p.lang, st.id).catch(() => null);
+      for (const c of full?.cards || []) if (sameNum(c.localId, num, !!p.promo)) out.push({ ...c, setName: full.name, setId: full.id });
+    }
+    return out;
+  };
+  let found = await look(p.num);
+  // Carte FR dont le nom ne colle pas au numéro tapé : on réessaie avec le numéro du lien Cardmarket (faute de frappe fréquente).
+  if (p.lang === 'fr' && p.urlNum && !sameNum(p.urlNum, p.num) && !found.some((c) => nameOk(p.name, c.name))) {
+    const alt = await look(p.urlNum);
+    if (alt.some((c) => nameOk(p.name, c.name))) { found = alt; p.num = p.urlNum; }
   }
   if (!found.length) return { ...p, status: 'introuvable', reason: sets.length ? 'numéro absent de l\'extension' : 'extension non reconnue' };
   // Cartes FR : le nom du tableur départage (les cartes japonaises ont leur nom en japonais, l'extension + le numéro suffisent).
@@ -197,6 +213,7 @@ async function resolveImportRow(r) {
 }
 const importJobs = new Map();
 async function runImport(job, rows, commit) {
+  const already = new Set(Object.keys(db.cards).filter((k) => db.cards[k].qty > 0)); // présentes avant l'import : jamais comptées en double
   for (const [i, r] of rows.entries()) {
     let res;
     try { res = await resolveImportRow(r); } catch (e) { res = { status: 'erreur', reason: e.message }; }
@@ -204,7 +221,8 @@ async function runImport(job, rows, commit) {
     if (commit && res.id && res.status === 'ok') { // les lignes « à vérifier » restent à ajouter à la main
       try {
         const key = keyOf(res.id, res.variant), ex = db.cards[key];
-        if (ex) ex.qty++;
+        if (already.has(key)) { res.reason = 'déjà dans ta collection : quantité inchangée'; res.skipped = true; }
+        else if (ex) ex.qty = Math.max(ex.qty, 0) + 1;
         else {
           const { cm, ...f } = await fetchCard(res.id, res.lang);
           const card = { ...f, key, variant: res.variant, lang: res.lang, price: null, qty: 1, fav: false, paid: null, refPerso: null, maxBuy: null, condition: res.condition, added: new Date().toISOString() };
@@ -212,7 +230,7 @@ async function runImport(job, rows, commit) {
           db.cards[key] = card;
           await sleep(150); // reste poli avec l'API gratuite
         }
-        res.imported = true;
+        res.imported = !res.skipped;
       } catch (e) { res.status = 'erreur'; res.reason = e.message; }
     }
     job.results.push(res); job.n = i + 1;

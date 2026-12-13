@@ -177,7 +177,10 @@ const mock = http.createServer((req, res) => {
     [s, b] = await call('/api/state'); const before = b.cards['swsh3-136']?.qty || 0; assert.ok(!b.cards['SV2a-201'], 'analyse à blanc : rien ajouté');
     j = await runJob(true);
     [s, b] = await call('/api/state');
-    assert.strictEqual(b.cards['swsh3-136'].qty, before + 1, 'carte existante : quantité +1');
+    assert.strictEqual(before, 0); assert.strictEqual(b.cards['swsh3-136'].qty, 1, 'carte seulement surveillée : passe à 1 exemplaire');
+    j = await runJob(true); [s, b] = await call('/api/state');
+    assert.strictEqual(b.cards['swsh3-136'].qty, 1, 'réimport : carte déjà possédée pas comptée en double');
+    assert.ok(j.results[0].skipped && !j.results[0].imported);
     assert.deepStrictEqual([b.cards['SV2a-201'].lang, b.cards['SV2a-201'].condition, b.cards['SV2a-201'].price.ref], ['ja', 'EX', 336.49], 'carte japonaise importée avec état et cote');
     await call('/api/cards/SV2a-201', {}, 'DELETE');
     [s] = await call('/api/import', { rows: [] }); assert.strictEqual(s, 400);

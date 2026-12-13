@@ -750,12 +750,13 @@ async function runImport(commit) {
     let j;
     do { await new Promise((r) => setTimeout(r, 1500)); j = await api('/api/import/' + job); $('#impMsg').textContent = `${commit ? 'Import' : 'Analyse'} : ${j.n} / ${total}…`; } while (!j.done);
     const cnt = (st) => j.results.filter((r) => r.status === st).length;
-    $('#impMsg').textContent = `${cnt('ok')} reconnue(s)${commit ? ` et ajoutée(s) à ta collection` : ''} · ${cnt('à vérifier')} à vérifier · ${cnt('introuvable') + cnt('erreur')} non reconnue(s)`;
+    const added = j.results.filter((r) => r.imported).length, skipped = j.results.filter((r) => r.skipped).length;
+    $('#impMsg').textContent = `${cnt('ok')} reconnue(s)${commit ? ` · ${added} ajoutée(s) · ${skipped} déjà dans ta collection` : ''} · ${cnt('à vérifier')} à vérifier · ${cnt('introuvable') + cnt('erreur')} non reconnue(s)`;
     const badge = (st) => `<span class="${st === 'ok' ? 'okmax' : st === 'à vérifier' ? 'warn' : 'new'}">${st === 'ok' ? (commit ? 'AJOUTÉE' : 'OK') : esc(st.toUpperCase())}</span>`;
     $('#impRes').innerHTML = `<thead><tr><th>Ligne</th><th>Ta carte</th><th>Carte trouvée</th><th>Statut</th></tr></thead><tbody>` + j.results.map((r) => `<tr>
       <td>${esc(r.i)}</td><td>${esc(r.name)} ${r.lang === 'ja' ? '<span class="tag p">JAP</span>' : ''}${r.variant === 'reverse' ? ' <span class="tag">Reverse</span>' : ''}<div class="mute" style="font-size:12px">${esc(r.serie || '')} · ${esc(r.num || '?')}</div></td>
       <td>${r.cardName ? `${esc(r.cardName)} · ${esc(r.localId)}<div class="mute" style="font-size:12px">${esc(r.setName)} (${esc(r.id)})</div>` : '–'}</td>
-      <td>${badge(r.status)}${r.reason ? `<div class="mute" style="font-size:12px">${esc(r.reason)}</div>` : ''}</td></tr>`).join('') + '</tbody>';
+      <td>${r.skipped ? '<span class="tag p">DÉJÀ LÀ</span>' : badge(r.status)}${r.reason ? `<div class="mute" style="font-size:12px">${esc(r.reason)}</div>` : ''}</td></tr>`).join('') + '</tbody>';
     if (commit) await load();
   } catch (e) { $('#impMsg').textContent = 'Erreur : ' + e.message; }
   $('#impCheck').disabled = $('#impGo').disabled = false;

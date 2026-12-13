@@ -98,11 +98,13 @@ const mock = http.createServer((req, res) => {
     assert.ok(v11 && v11.price === 99 && v11.fee === 5.65 && v11.cardKey === 'swsh3-136@reverse' && v11.image, 'annonce Vinted reconnue, frais réels lus');
     assert.ok(!b.deals.some((d) => /items\/1[23]$/.test(d.url)), 'lot et version normale écartés');
     assert.ok(b.deals.some((d) => d.url === 'https://www.vinted.fr/items/21'), 'annonce trouvée via le nom anglais');
+    [s] = await call('/api/deals', { deals: [{ title: 'Dracaufeu VMAX reverse 020/189', price: 10, url: 'https://www.vinted.fr/items/99', site: 'Vinted', cardKey: 'swsh3-136@reverse' }] });
     global.sold11 = true;
     await call('/api/scan', {}); await new Promise((r) => setTimeout(r, 6500));
     assert.ok(global.cookieBack, 'cookies Vinted renvoyés à la recherche suivante');
     [s, b] = await call('/api/state');
     assert.ok(!b.deals.some((d) => d.url === 'https://www.vinted.fr/items/11-x'), 'annonce vendue retirée au scan suivant');
+    assert.ok(!b.deals.some((d) => d.url === 'https://www.vinted.fr/items/99'), 'annonce qui ne passe plus les règles retirée');
 
     // surveillance sans posséder, cote perso, prix max
     [s, b] = await call('/api/cards', { id: 'swsh3-136', variant: 'reverse', watch: true });

@@ -312,6 +312,8 @@ async function scanCard(c) {
   const items = await vintedSearch(`pokemon ${c.name.replace(/[☆★]/g, '')}${c.variant === 'reverse' ? ' reverse' : ''}`, priceTo);
   const deals = items.map((it) => [it, matches(c, it.title)]).filter(([, m]) => m).map(([it, m]) => ({ ...toDeal(c, it), unsure: m === 'unsure' })).filter((d) => d.price >= 0);
   const added = mergeDeals(deals);
+  // Les annonces déjà connues repassent par les règles actuelles (règles durcies, nom ou variante modifiés…).
+  db.deals = db.deals.filter((d) => d.site !== 'Vinted' || d.cardKey !== (c.key || c.id) || matches(c, d.title));
   // Liste complète (pas tronquée) : une annonce Vinted de cette carte absente des résultats est vendue ou retirée.
   if (items.length < PAGE_SIZE) {
     const seen = new Set(deals.map((d) => d.url));

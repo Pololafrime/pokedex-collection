@@ -203,8 +203,8 @@ body.guest .adm{display:none!important}
       <select id="fSite" aria-label="Site"><option value="">Tous les sites</option><option>Vinted</option><option>Leboncoin</option></select>
       <select id="fCard" aria-label="Carte"><option value="">Toutes les cartes</option></select>
       <select id="fMin" aria-label="Marge minimum"><option value="">Toutes les annonces</option><option value="0.01" selected>Rentables</option><option value="5">Marge ≥ 5 €</option><option value="10">Marge ≥ 10 €</option><option value="25">Marge ≥ 25 €</option></select>
-      <select id="fSort" aria-label="Trier"><option value="net">Marge en €</option><option value="roi">Rendement %</option><option value="gap">Écart à la cote</option><option value="price">Prix croissant</option><option value="new">Plus récentes</option></select>
-      <label class="mute"><input type="checkbox" id="fNew" style="min-height:0;vertical-align:middle"> Nouvelles (24 h)</label>
+      <select id="fSort" aria-label="Trier"><option value="net">Marge en €</option><option value="roi">Rendement %</option><option value="gap">Écart à la cote</option><option value="new">Plus récentes</option><option value="price">Prix croissant</option><option value="priceDesc">Prix décroissant</option></select>
+      <select id="fAge" aria-label="Ancienneté"><option value="">Toutes les dates</option><option value="1">Nouvelles : dernière heure</option><option value="6">Nouvelles : 6 h</option><option value="24">Nouvelles : 24 h</option></select>
       <label class="mute"><input type="checkbox" id="fSus" checked style="min-height:0;vertical-align:middle"> Cacher les prix suspects</label>
       <label class="mute"><input type="checkbox" id="sound" style="min-height:0;vertical-align:middle"> Son si nouvelle affaire</label>
     </div>
@@ -261,12 +261,12 @@ body.guest .adm{display:none!important}
     <h2 style="margin-top:0">Comptes</h2>
     <p class="mute" id="accHint"></p>
     <ul id="accList"></ul>
-    <form id="accForm" class="bar">
+    <form id="accForm" class="bar" novalidate>
       <input name="name" placeholder="Identifiant (ex. thomas)" autocomplete="off" autocapitalize="none" required aria-label="Identifiant">
       <input name="password" type="password" placeholder="Mot de passe (6 caractères min.)" autocomplete="new-password" required aria-label="Mot de passe">
       <button>Créer / changer le mot de passe</button>
     </form>
-    <p id="accMsg" role="status"></p>
+    <p id="accMsg" role="status" style="font-weight:600"></p>
   </section>
   <section id="v-collection" data-view class="hidden">
     <div class="bar">
@@ -526,11 +526,11 @@ function renderDeals(all) {
         <small>Revente ≈ ${eur(resaleNet(x.c))} net · rendement ${(x.roi * 100).toFixed(0)} %</small></div></a>`).join('')
     || `<div class="empty" style="grid-column:1/-1">${Object.values(S.cards).some((c) => c.fav) ? 'Aucune annonce rentable pour l\'instant, frais compris. Le scan continue toutes les ${fee().scanMinutes} minutes.' : 'Surveille des cartes (onglet « + Ajouter », bouton « Surveiller ») : le serveur scannera Vinted pour toi.'}</div>`;
 
-  const site = $('#fSite').value, card = $('#fCard').value, min = $('#fMin').value, onlyNew = $('#fNew').checked, hideSus = $('#fSus').checked;
+  const site = $('#fSite').value, card = $('#fCard').value, min = $('#fMin').value, age = +$('#fAge').value, hideSus = $('#fSus').checked;
   const sorts = { net: (a, b) => (b.net ?? -1e9) - (a.net ?? -1e9), roi: (a, b) => (b.roi ?? -9) - (a.roi ?? -9), gap: (a, b) => (a.gap ?? 9) - (b.gap ?? 9),
-    price: (a, b) => a.d.price - b.d.price, new: (a, b) => b.d.firstSeen.localeCompare(a.d.firstSeen) };
+    price: (a, b) => a.d.price - b.d.price, priceDesc: (a, b) => b.d.price - a.d.price, new: (a, b) => b.d.firstSeen.localeCompare(a.d.firstSeen) };
   const rows = all.filter((x) => (!site || x.d.site === site) && (!card || x.d.cardKey === card) && (min === '' || (x.net != null && x.net >= +min))
-    && (!onlyNew || isNew(x.d)) && (!hideSus || !x.d.suspect)).sort(sorts[$('#fSort').value]);
+    && (!age || Date.now() - Date.parse(x.d.firstSeen) < age * 36e5) && (!hideSus || !x.d.suspect)).sort(sorts[$('#fSort').value]);
   $('#rows').innerHTML = rows.map((x) => `<div class="row">
       <img src="${safe(x.d.image) || (x.c ? img(x.c) : PH)}" alt="" loading="lazy">
       <div><a class="t" href="${safe(x.d.url)}" target="_blank" rel="noopener">${isNew(x.d) ? '<span class="new">NOUVEAU</span>' : ''}${x.d.suspect ? '<span class="warn">PRIX SUSPECT</span>' : ''}${x.d.unsure ? '<span class="warn" title="Le titre ne donne pas le numéro de la carte : vérifie que c\'est bien la bonne">NUMÉRO ?</span>' : ''}${x.underMax ? '<span class="okmax">≤ TON MAX</span>' : ''}${x.d.source === 'flux' ? '<span class="tag p">FLUX</span> ' : ''}${esc(x.d.title)}</a>
@@ -665,12 +665,16 @@ async function loadAccounts() {
 $('#accountsBtn').onclick = () => { const h = $('#accounts').classList.toggle('hidden'); if (!h) loadAccounts().catch((e) => ($('#accMsg').textContent = e.message)); };
 $('#accForm').onsubmit = async (e) => {
   e.preventDefault();
+  const f = Object.fromEntries(new FormData(e.target)), msg = (t, bad) => { $('#accMsg').textContent = t; $('#accMsg').style.color = bad ? 'var(--red, #ff5d73)' : ''; };
+  if (!/^[a-z0-9._-]{2,40}$/i.test(f.name.trim())) return msg("Identifiant : 2 à 40 caractères, lettres sans accent, chiffres, . _ - (pas d'espace).", true);
+  if (f.password.length < 6) return msg('Mot de passe : 6 caractères minimum.', true);
+  msg('Création en cours…');
   try {
-    const r = await api('/api/users', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) });
+    const r = await api('/api/users', { method: 'POST', body: f });
     e.target.reset();
     $('#accMsg').textContent = r.first ? `Compte administrateur « ${r.name} » créé, tu es connecté. Le site demande maintenant une connexion.` : `Compte « ${r.name} » enregistré.`;
     await loadAccounts(); if (r.first) load();
-  } catch (err) { $('#accMsg').textContent = err.message; }
+  } catch (err) { msg('Erreur : ' + err.message, true); }
 };
 $('#accList').onclick = async (e) => {
   const n = e.target.dataset.deluser; if (!n) return;
@@ -745,7 +749,9 @@ document.addEventListener('click', async (e) => {
   } catch (err) { alert(err.message); }
 });
 
-['#filter', '#sort', '#pct', '#fSite', '#fCard', '#fMin', '#fSort', '#fNew', '#fSus'].forEach((s) => $(s).addEventListener(s === '#filter' ? 'input' : 'change', render));
+// Tri et filtres des annonces retenus d'une visite à l'autre.
+['#fMin', '#fSort', '#fAge'].forEach((s) => { const v = store.get('f' + s, null); if (v !== null && [...$(s).options].some((o) => o.value === v)) $(s).value = v; $(s).addEventListener('change', () => store.set('f' + s, $(s).value)); });
+['#filter', '#sort', '#pct', '#fSite', '#fCard', '#fMin', '#fSort', '#fAge', '#fSus'].forEach((s) => $(s).addEventListener(s === '#filter' ? 'input' : 'change', render));
 
 document.addEventListener('change', (e) => { if (e.target.id === 'bookFilter') { book.filter = e.target.value; renderBook(); } });
 document.addEventListener('submit', async (e) => {

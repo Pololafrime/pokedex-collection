@@ -88,7 +88,7 @@ const mock = http.createServer((req, res) => {
 }).listen(0, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'poke-'));
   const env = { ...process.env, PORT: '3917', APP_PASSWORD: 'secret', DATA_FILE: path.join(dir, 'data.json'), TCGDEX_API: `http://127.0.0.1:${mock.address().port}`,
-    VINTED_URL: `http://127.0.0.1:${mock.address().port}`, SCAN: 'off' };
+    VINTED_URL: `http://127.0.0.1:${mock.address().port}`, SCAN: 'off', IMAGE_CHECK: 'off' };
   fs.writeFileSync(path.join(dir, 'data.json'), '{}'); // pour que la sauvegarde du jour ait un fichier à copier
   const srv = spawn(process.execPath, [path.join(__dirname, 'server.js')], { env, stdio: 'inherit' });
   await new Promise((r) => setTimeout(r, 600));

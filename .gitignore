@@ -4,3 +4,4 @@ data.json.tmp
 node_modules/
 backups/
 .vinted-proxy
+.vinted-cookies.txt

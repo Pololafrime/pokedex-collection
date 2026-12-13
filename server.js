@@ -177,6 +177,7 @@ function countBytes(n) {
 }
 // curl-impersonate (connexion TLS/HTTP2 identique à Chrome) : passe Cloudflare là où Node est reconnu. Utilisé s'il est installé.
 const CI_DIR = process.env.CURL_IMPERSONATE_DIR || '/opt/curl-impersonate';
+const CURL_JAR = path.join(path.dirname(DATA), '.vinted-cookies.txt');
 function curlBin() {
   try {
     const w = fs.readdirSync(CI_DIR).filter((n) => /^curl_chrome\d+$/.test(n)).sort((a, b) => parseInt(a.slice(11)) - parseInt(b.slice(11)));
@@ -186,10 +187,11 @@ function curlBin() {
 function curlGet(bin, target, headers) {
   return new Promise((ok, ko) => {
     const hf = path.join(require('os').tmpdir(), `vinted-h-${process.pid}-${crypto.randomUUID()}`);
-    const args = ['-s', '--compressed', '-D', hf, '-w', '\n__SIZE__%{size_download}', '--max-time', '30'];
+    // -L : suivre les redirections comme un navigateur ; -b/-c : cookies gérés par curl, conservés pendant les redirections.
+    const args = ['-s', '--compressed', '-L', '--max-redirs', '5', '-b', CURL_JAR, '-c', CURL_JAR, '-D', hf, '-w', '\n__SIZE__%{size_download}', '--max-time', '30'];
     if (proxyUrl()) args.push('-x', proxyUrl());
-    // Le script curl_chromeNNN envoie déjà les en-têtes de Chrome (User-Agent, sec-ch-ua…) : n'ajouter que la session.
-    for (const k of ['Cookie', 'Referer', 'RSC']) if (headers[k]) args.push('-H', `${k}: ${headers[k]}`);
+    // Le script curl_chromeNNN envoie déjà les en-têtes de Chrome (User-Agent, sec-ch-ua…) : n'ajouter que le contexte.
+    for (const k of ['Referer', 'RSC']) if (headers[k]) args.push('-H', `${k}: ${headers[k]}`);
     args.push(target);
     require('child_process').execFile(bin, args, { maxBuffer: 20e6, encoding: 'utf8' }, (err, stdout) => {
       let hdr = '';
@@ -210,8 +212,16 @@ function curlGet(bin, target, headers) {
 const engine = () => { const b = curlBin(); return b ? path.basename(b) : 'node'; };
 async function vget(target, headers) {
   const b = curlBin();
-  const r = b ? await curlGet(b, target, headers) : await httpGet(target, headers);
-  countBytes(r.bytes); return r;
+  if (b) { const r = await curlGet(b, target, headers); countBytes(r.bytes); return r; }
+  // Client Node de secours : redirections et cookies gérés ici.
+  let url = target, r;
+  for (let i = 0; i < 6; i++) {
+    r = await httpGet(url, { ...headers, Cookie: cookieHeader() });
+    countBytes(r.bytes); keepCookies(r);
+    if (!(r.status >= 300 && r.status < 400 && r.headers.location)) break;
+    url = new URL(r.headers.location, url).href;
+  }
+  return r;
 }
 
 // En-têtes d'une vraie navigation Chrome : sans eux, l'anti-robot de Vinted refuse la page d'accueil même depuis une IP résidentielle.
@@ -219,8 +229,11 @@ const NAV = { ...H, Accept: 'text/html,application/xhtml+xml,application/xml;q=0
   'Sec-Ch-Ua': '"Chromium";v="131", "Google Chrome";v="131", "Not_A Brand";v="24"', 'Sec-Ch-Ua-Mobile': '?0', 'Sec-Ch-Ua-Platform': '"macOS"',
   'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Site': 'none', 'Sec-Fetch-User': '?1', 'Upgrade-Insecure-Requests': '1' };
 // Quelle protection a refusé ? (aide à choisir la parade)
-const blocker = (r) => /datadome/i.test(JSON.stringify(r.headers) + r.text.slice(0, 3000)) ? 'DataDome'
-  : /cloudflare|cf-ray|just a moment/i.test(JSON.stringify(r.headers) + r.text.slice(0, 3000)) ? 'Cloudflare' : 'inconnue';
+const blocker = (r) => {
+  if (r.status >= 300 && r.status < 400) return `redirection vers ${String(r.headers.location || '?').slice(0, 80)}`;
+  const t = r.text.slice(0, 5000);
+  return /captcha-delivery|geo\.captcha|datadome/i.test(t) ? 'DataDome' : /just a moment|cf-chl|challenge-platform/i.test(t) ? 'Cloudflare' : 'inconnue';
+};
 
 // Cookies renvoyés par Vinted/Cloudflare, réutilisés d'une recherche à l'autre comme le ferait un navigateur.
 const jar = new Map();
@@ -257,9 +270,8 @@ function parseCatalog(text) {
 }
 async function vintedSearch(text, priceTo) {
   const qs = new URLSearchParams({ search_text: text, order: 'newest_first', ...(priceTo ? { price_to: String(priceTo), currency: 'EUR' } : {}) });
-  const r = await vget(`${VINTED}/catalog?${qs}`, { ...NAV, RSC: '1', Referer: VINTED + '/catalog', Cookie: cookieHeader() });
-  keepCookies(r);
-  if (r.status !== 200) throw new Error(`Vinted HTTP ${r.status} (protection ${blocker(r)})${proxyUrl() ? '' : ' — IP du VPS bloquée : configure un proxy'}`);
+  const r = await vget(`${VINTED}/catalog?${qs}`, { ...NAV, RSC: '1', Referer: VINTED + '/catalog' });
+  if (r.status !== 200) throw new Error(`Vinted HTTP ${r.status} (${blocker(r)})${proxyUrl() ? '' : ' — IP du VPS bloquée : configure un proxy'}`);
   db.traffic.searches = (db.traffic.searches || 0) + 1;
   return parseCatalog(r.text);
 }
@@ -313,7 +325,7 @@ async function scanVinted() {
     Object.assign(st, { ok: true, error: null, backoff: 1, added });
     db.dealsScannedAt = st.lastRun;
   } catch (e) {
-    jar.clear();
+    jar.clear(); try { fs.unlinkSync(CURL_JAR); } catch {} // repartir d'une session neuve
     Object.assign(st, { ok: false, error: e.message, backoff: Math.min((st.backoff || 1) * 2, 12) }); // ralentit si bloqué
     console.warn('scan Vinted', e.message);
   }

@@ -14,6 +14,9 @@ const key = path.join(dir, 'key.pem'), cert = path.join(dir, 'cert.pem');
 execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, '-days', '1', '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost'], { stdio: 'ignore' });
 
 const vinted = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (req, res) => {
+  if (req.url.startsWith('/catalog?') && !/vsid=1/.test(req.headers.cookie || '')) { // 1re visite : redirection qui pose un cookie
+    res.writeHead(307, { Location: req.url + '&search_id=1', 'Set-Cookie': 'vsid=1; Path=/' }); return res.end();
+  }
   if (req.url.startsWith('/catalog?')) { // page HTML (flux RSC échappé dans self.__next_f.push), compressée
     const flight = '3:["$","div",null,{"productItem":' + JSON.stringify({ id: 7, title: 'Dracaufeu VMAX 136/189', price: { amount: '60' }, url: '/items/7' }) + '}]';
     res.writeHead(200, { 'Content-Type': 'text/html', 'Content-Encoding': 'gzip' });

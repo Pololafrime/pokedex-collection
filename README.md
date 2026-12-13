@@ -84,6 +84,7 @@ sudo certbot --nginx -d pokemon.mondomaine.fr
 - **Cartes japonaises** : « + Ajouter » → Japonaise, recherche par nom français (ou identifiant, ex. SV2a-201). Cote Cardmarket de l'édition japonaise ; sur Vinted, seules les annonces qui précisent « jap/japonaise/JP » comptent (et inversement pour les cartes FR).
 - **Pause la nuit** (Réglages, par défaut 1 h → 7 h, heure de Paris) : aucun scan automatique, « Scanner maintenant » reste possible.
 - **Classeurs** (onglet Classeurs) : classeurs personnalisés, vides ou remplis depuis une extension, en pages de 9 pochettes ; les cartes manquantes sont grisées (boutons Ajouter / Suivre). « Explorer une extension » affiche toutes les cartes d'une extension par son nom.
+- **Import d'un tableur** (Collection → Importer) : coller des cellules Excel avec la ligne de titres ; cartes reconnues par lien Cardmarket, code « (sv2a 201) », numéro « 109/108 » ou code promo. Analyse à blanc d'abord ; seules les lignes OK sont importées.
 - **Sauvegardes** : copie quotidienne de `data.json` dans `backups/` (30 jours). Les suppressions sont tracées dans `journalctl -u pokedex`.
 
 ## Bons plans (Leboncoin / Vinted)

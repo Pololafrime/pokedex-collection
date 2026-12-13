@@ -268,6 +268,13 @@ button.xs{min-height:22px;padding:0 6px;font-size:10px;border-radius:6px;box-sha
       </select>
     </div>
     <div class="grid" id="gCollection"></div>
+    <details id="impBox">
+      <summary>Importer depuis un tableur (Excel, Google Sheets…)</summary>
+      <p class="mute">Dans ton tableur, sélectionne tes lignes <b>avec la ligne de titres</b> (Carte, lien, série, état, numéro série, langue…), copie, puis colle ici. Chaque carte est reconnue grâce au lien Cardmarket, au code entre parenthèses (« sv2a 201 ») ou au numéro « 109/108 ». Commence par « Analyser » : rien n'est ajouté tant que tu n'as pas cliqué sur « Importer ».</p>
+      <textarea id="impIn" aria-label="Lignes du tableur à importer" placeholder="Colle ici les cellules copiées depuis Excel"></textarea>
+      <div class="bar" style="margin:10px 0 0"><button class="ghost" id="impCheck">Analyser</button><button id="impGo">Importer les cartes reconnues</button><span id="impMsg" class="mute" role="status"></span></div>
+      <div class="scroll" style="margin-top:10px"><table class="stack" id="impRes"></table></div>
+    </details>
   </section>
 
   <section id="v-classeurs" data-view class="hidden">
@@ -723,6 +730,38 @@ $('#setSearch').onsubmit = async (e) => {
     $('#sets').innerHTML = res.map((x) => `<button class="setrow" data-openset="${esc(x.id)}" data-lang="${esc(lang)}">${safe(x.logo) ? `<img src="${esc(x.logo)}.png" alt="" loading="lazy">` : '<span></span>'}<span><b>${esc(x.name)}</b><br><span class="mute" style="font-size:12px">${esc(x.id)}${x.cardCount ? ' · ' + esc(x.cardCount.total ?? x.cardCount.official) + ' cartes' : ''}</span></span></button>`).join('');
   } catch (err) { $('#setMsg').textContent = 'Erreur : ' + err.message; }
 };
+
+// Import d'un tableur collé : titres reconnus par mots-clés, séparateur tabulation (copie Excel), point-virgule ou virgule.
+function parseSheet(text) {
+  const lines = text.replace(/\r/g, '').split('\n').filter((l) => l.trim());
+  if (lines.length < 2) return [];
+  const sep = lines[0].includes('\t') ? '\t' : lines[0].includes(';') ? ';' : ',';
+  const head = lines[0].split(sep).map((h) => h.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim());
+  const col = (re, not) => head.findIndex((h) => re.test(h) && !(not && not.test(h)));
+  const idx = { carte: col(/carte|nom|pokemon/, /type/), lien: col(/lien|url/), type: col(/type|rarete/), serie: col(/serie|extension|set/, /num/), etat: col(/etat|condition/), numero: col(/num/), langue: col(/langue|lang/), valeur: col(/valeur|prix/) };
+  return lines.slice(1).map((l) => { const c = l.split(sep), o = {}; for (const [k, i] of Object.entries(idx)) o[k] = i >= 0 ? (c[i] || '').trim() : ''; return o; }).filter((o) => o.carte || o.lien);
+}
+async function runImport(commit) {
+  const rows = parseSheet($('#impIn').value);
+  if (!rows.length) { $('#impMsg').textContent = 'Rien à lire : colle les cellules avec la ligne de titres.'; return; }
+  $('#impCheck').disabled = $('#impGo').disabled = true;
+  try {
+    const { job, total } = await api('/api/import', { method: 'POST', body: { rows, commit } });
+    let j;
+    do { await new Promise((r) => setTimeout(r, 1500)); j = await api('/api/import/' + job); $('#impMsg').textContent = `${commit ? 'Import' : 'Analyse'} : ${j.n} / ${total}…`; } while (!j.done);
+    const cnt = (st) => j.results.filter((r) => r.status === st).length;
+    $('#impMsg').textContent = `${cnt('ok')} reconnue(s)${commit ? ` et ajoutée(s) à ta collection` : ''} · ${cnt('à vérifier')} à vérifier · ${cnt('introuvable') + cnt('erreur')} non reconnue(s)`;
+    const badge = (st) => `<span class="${st === 'ok' ? 'okmax' : st === 'à vérifier' ? 'warn' : 'new'}">${st === 'ok' ? (commit ? 'AJOUTÉE' : 'OK') : esc(st.toUpperCase())}</span>`;
+    $('#impRes').innerHTML = `<thead><tr><th>Ligne</th><th>Ta carte</th><th>Carte trouvée</th><th>Statut</th></tr></thead><tbody>` + j.results.map((r) => `<tr>
+      <td>${esc(r.i)}</td><td>${esc(r.name)} ${r.lang === 'ja' ? '<span class="tag p">JAP</span>' : ''}${r.variant === 'reverse' ? ' <span class="tag">Reverse</span>' : ''}<div class="mute" style="font-size:12px">${esc(r.serie || '')} · ${esc(r.num || '?')}</div></td>
+      <td>${r.cardName ? `${esc(r.cardName)} · ${esc(r.localId)}<div class="mute" style="font-size:12px">${esc(r.setName)} (${esc(r.id)})</div>` : '–'}</td>
+      <td>${badge(r.status)}${r.reason ? `<div class="mute" style="font-size:12px">${esc(r.reason)}</div>` : ''}</td></tr>`).join('') + '</tbody>';
+    if (commit) await load();
+  } catch (e) { $('#impMsg').textContent = 'Erreur : ' + e.message; }
+  $('#impCheck').disabled = $('#impGo').disabled = false;
+}
+$('#impCheck').onclick = () => runImport(false);
+$('#impGo').onclick = () => { if (confirm('Ajouter à ta collection toutes les cartes reconnues (statut OK) ?')) runImport(true); };
 
 $('#fees').addEventListener('change', async () => {
   try { S.settings = await api('/api/settings', { method: 'PATCH', body: { ...Object.fromEntries(new FormData($('#fees'))), feedOn: $('#fees').elements.feedOn.checked, quietOn: $('#fees').elements.quietOn.checked } }); $('#feesMsg').textContent = 'Frais enregistrés, marges recalculées.'; render(); }

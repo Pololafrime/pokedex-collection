@@ -142,6 +142,85 @@ const setOf = (lang, id) => cached(lang + ':' + id, async () => {
 });
 const ownedKey = (c) => keyOf(c.id, c.variant);
 
+// ---------- import d'un tableur (cellules Excel collées) ----------
+const COND = { nm: 'NM', m: 'M', mint: 'M', e: 'EX', ex: 'EX', g: 'GD', gd: 'GD', lp: 'LP', p: 'PO', po: 'PO', poor: 'PO', pl: 'PL' };
+const PROMO_SET = { SVP: 'svp', SWSH: 'swshp', BW: 'bwp', XY: 'xyp', SM: 'smp' };
+const compact = (x) => norm(x ?? '').replace(/[^a-z0-9]/g, '');
+const sameNum = (a, b) => compact(a).replace(/^0+(?=\d)/, '') === compact(b).replace(/^0+(?=\d)/, '');
+const nameOk = (row, card) => { const w = nameWords(row); const c = compact(card); return w.length > 0 && w.every((x) => c.includes(compact(x))); };
+
+// Lit une ligne du tableur : langue, version, état, et tout indice d'extension/numéro (lien Cardmarket, « (sv2a 201) », « 109/108 », SVP053…).
+function parseImportRow(r) {
+  const lien = String(r.lien ?? '').trim(), numero = String(r.numero ?? '').trim();
+  const out = { name: String(r.carte ?? '').trim(), lang: /jap|\bjp\b/i.test(r.langue ?? '') ? 'ja' : 'fr', variant: /reverse/i.test(r.type ?? '') ? 'reverse' : 'normal',
+    condition: COND[compact(r.etat)] || 'NM', serie: String(r.serie ?? ''), code: null, num: null, total: null, promo: null };
+  const mn = numero.match(/^([A-Za-z]*\d+[a-z]?)\s*\/\s*([A-Za-z]*\d+)/);
+  if (mn) [out.num, out.total] = [mn[1], mn[2]];
+  const paren = lien.match(/\(([A-Za-z0-9]+)\s+([A-Za-z]*\d+[a-z]?)\)/); // « Dracaufeu ex (sv2a 201) »
+  const tok = (lien.split('?')[0].split('/').pop() || '').split('-').pop(); // « sv2a200 », « SVP053 », « DEX109 »
+  if (paren) { out.code = paren[1]; out.num ||= paren[2]; }
+  else if (out.lang === 'ja' && /^[A-Za-z]+\d*[A-Za-z]?\d{3}$/.test(tok)) { out.code = tok.slice(0, -3); out.num ||= tok.slice(-3); }
+  const mp = tok.match(/(SVP|SWSH|BW|XY|SM)(\d+)$/i);
+  if (!mn && mp) { out.promo = PROMO_SET[mp[1].toUpperCase()]; out.num ||= mp[2]; }
+  else if (!mn && !out.code && /promo|black ?star/i.test(out.serie)) { // « xy black star promo » : extension promo de l'époque
+    const s = compact(out.serie);
+    out.promo = /swsh|epee/.test(s) ? 'swshp' : /sv|ecarlate/.test(s) ? 'svp' : /xy/.test(s) ? 'xyp' : /sm|soleil/.test(s) ? 'smp' : /bw|noir/.test(s) ? 'bwp' : null;
+  }
+  if (!out.num && /^\d+$/.test(numero)) out.num = numero;
+  return out;
+}
+async function resolveImportRow(r) {
+  const p = parseImportRow(r);
+  if (!p.num) return { ...p, status: 'introuvable', reason: 'pas de numéro de carte' };
+  let sets = [];
+  const all = await setsOf(p.lang);
+  if (p.code) sets = all.filter((x) => compact(x.id) === compact(p.code));
+  else if (p.promo) sets = all.filter((x) => x.id === p.promo);
+  else if (p.total && /^\d+$/.test(p.total)) sets = all.filter((x) => +x.cardCount?.official === +p.total);
+  if (!sets.length && p.serie) sets = all.filter((x) => compact(x.name) && (compact(p.serie).includes(compact(x.name)) || compact(x.name).includes(compact(p.serie))));
+  const found = [];
+  for (const st of sets.slice(0, 25)) {
+    const full = await setOf(p.lang, st.id).catch(() => null);
+    for (const c of full?.cards || []) if (sameNum(c.localId, p.num)) found.push({ ...c, setName: full.name, setId: full.id });
+  }
+  if (!found.length) return { ...p, status: 'introuvable', reason: sets.length ? 'numéro absent de l\'extension' : 'extension non reconnue' };
+  // Cartes FR : le nom du tableur départage (les cartes japonaises ont leur nom en japonais, l'extension + le numéro suffisent).
+  const named = p.lang === 'ja' ? found : found.filter((c) => nameOk(p.name, c.name));
+  const pool = named.length ? named : found;
+  const bySerie = pool.filter((c) => p.serie && compact(p.serie).includes(compact(c.setName)));
+  const pick = (bySerie.length ? bySerie : pool)[0];
+  if (p.lang === 'fr' && !named.length) // jamais d'import sur un nom qui ne colle pas
+    return { ...p, status: 'introuvable', reason: `nom différent (trouvé : ${found.slice(0, 2).map((c) => `${c.name}, ${c.setName}`).join(' / ')})` };
+  const status = pool.length > 1 && !bySerie.length && !p.code && !p.promo ? 'à vérifier' : 'ok';
+  return { ...p, status, reason: status === 'ok' ? '' : 'plusieurs extensions possibles : ' + pool.slice(0, 3).map((c) => c.setName).join(' / '),
+    id: pick.id, cardName: pick.name, setName: pick.setName, localId: pick.localId, image: pick.image };
+}
+const importJobs = new Map();
+async function runImport(job, rows, commit) {
+  for (const [i, r] of rows.entries()) {
+    let res;
+    try { res = await resolveImportRow(r); } catch (e) { res = { status: 'erreur', reason: e.message }; }
+    res.i = i + 1;
+    if (commit && res.id && res.status === 'ok') { // les lignes « à vérifier » restent à ajouter à la main
+      try {
+        const key = keyOf(res.id, res.variant), ex = db.cards[key];
+        if (ex) ex.qty++;
+        else {
+          const { cm, ...f } = await fetchCard(res.id, res.lang);
+          const card = { ...f, key, variant: res.variant, lang: res.lang, price: null, qty: 1, fav: false, paid: null, refPerso: null, maxBuy: null, condition: res.condition, added: new Date().toISOString() };
+          applyPrice(card, pickPrice(cm, res.variant, f.variants));
+          db.cards[key] = card;
+          await sleep(150); // reste poli avec l'API gratuite
+        }
+        res.imported = true;
+      } catch (e) { res.status = 'erreur'; res.reason = e.message; }
+    }
+    job.results.push(res); job.n = i + 1;
+  }
+  if (commit) save();
+  job.done = true;
+}
+
 // ---------- annonces ----------
 const httpsUrl = (u) => typeof u === 'string' && /^https:\/\//.test(u) ? u.slice(0, 600) : null;
 function mergeDeals(list, now = Date.now()) {
@@ -615,6 +694,19 @@ async function handle(req, res) {
   const sm = p.match(/^\/api\/sets\/([\w.\-]+)$/);
   if (req.method === 'GET' && sm) return send(res, 200, await setOf(url.searchParams.get('lang') === 'ja' ? 'ja' : 'fr', sm[1]));
 
+  // Import d'un tableur : analyse à blanc (commit: false) ou import ; tâche de fond suivie par son identifiant.
+  if (req.method === 'POST' && p === '/api/import') {
+    const b = await readBody(req);
+    if (!Array.isArray(b.rows) || !b.rows.length || b.rows.length > 2000) return send(res, 400, { error: 'aucune ligne à importer' });
+    const job = { id: crypto.randomUUID(), n: 0, total: b.rows.length, results: [], done: false, commit: !!b.commit };
+    importJobs.set(job.id, job);
+    if (importJobs.size > 20) importJobs.delete(importJobs.keys().next().value);
+    runImport(job, b.rows.map((r) => (r && typeof r === 'object' ? r : {})), !!b.commit).catch((e) => { job.error = e.message; job.done = true; });
+    return send(res, 202, { job: job.id, total: job.total });
+  }
+  const im = p.match(/^\/api\/import\/([\w-]+)$/);
+  if (req.method === 'GET' && im) { const job = importJobs.get(im[1]); return job ? send(res, 200, job) : send(res, 404, { error: 'import inconnu' }); }
+
   // Classeurs personnalisés : vides, ou remplis avec toutes les cartes d'une extension.
   if (req.method === 'POST' && p === '/api/binders') {
     const b = await readBody(req), lang = b.lang === 'ja' ? 'ja' : 'fr';
@@ -749,4 +841,4 @@ if (require.main === module) {
   backup(); setInterval(backup, 36e5);
 }
 
-module.exports = { pickPrice, applyPrice, mergeDeals, matches, parseCatalog, identify, inQuiet, _db: () => db };
+module.exports = { parseImportRow, pickPrice, applyPrice, mergeDeals, matches, parseCatalog, identify, inQuiet, _db: () => db };

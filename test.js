@@ -49,6 +49,8 @@ const card = (lang) => ({ id: 'swsh3-136', localId: '136', name: lang === 'fr' ?
 const mock = http.createServer((req, res) => {
   res.setHeader('Content-Type', 'application/json');
   if (req.url.startsWith('/fr/cards?name=')) return res.end(JSON.stringify([{ id: 'swsh3-136', localId: '136', name: 'Dracaufeu VMAX' }]));
+  if (req.url === '/ja/sets') return res.end(JSON.stringify([{ id: 'SV2a', name: 'ポケモンカード151', cardCount: { official: 165, total: 210 } }]));
+  if (req.url === '/ja/sets/SV2a') return res.end(JSON.stringify({ id: 'SV2a', name: 'ポケモンカード151', cards: [{ id: 'SV2a-201', localId: '201', name: 'リザードンex' }] }));
   if (req.url === '/fr/sets') return res.end(JSON.stringify([{ id: 'swsh3', name: 'Ténèbres Embrasées', cardCount: { total: 201, official: 189 } }, { id: 'base1', name: 'Set de Base' }]));
   if (req.url === '/fr/sets/swsh3') return res.end(JSON.stringify({ id: 'swsh3', name: 'Ténèbres Embrasées', cardCount: { official: 189 },
     cards: [{ id: 'swsh3-135', localId: '135', name: 'Noctali' }, { id: 'swsh3-136', localId: '136', name: 'Dracaufeu VMAX', image: 'https://assets.tcgdex.net/fr/swsh/swsh3/136' }] }));
@@ -160,6 +162,25 @@ const mock = http.createServer((req, res) => {
     [s, b] = await call('/api/binders/' + bid, { remove: 'swsh3-135', name: 'Mon classeur' }, 'PATCH'); assert.deepStrictEqual([b.cards.length, b.name], [2, 'Mon classeur']);
     [s] = await call('/api/binders/' + bid, { add: { id: '../x' } }, 'PATCH'); assert.strictEqual(s, 400);
     [s] = await call('/api/binders/' + bid, {}, 'DELETE'); [s, b] = await call('/api/state'); assert.strictEqual(b.binders.length, 0);
+
+    // import d'un tableur
+    const rows = [
+      { carte: 'Dracaufeu VMAX', lien: 'https://www.cardmarket.com/fr/Pokemon/Products/Singles/Darkness-Ablaze/Charizard-VMAX-DAA20', type: 'vmax', serie: 'ténèbres embrasées', etat: 'nm', numero: '136/189', langue: 'fr' },
+      { carte: 'dracaufeu', lien: 'Dracaufeu ex (sv2a 201)Pokémon Card 151', type: 'sar', serie: '151 sv2a', etat: 'E', numero: '201/165', langue: 'jap' },
+      { carte: 'Pikachu', lien: '', type: 'ir', serie: '', etat: 'nm', numero: '136/189', langue: 'fr' },
+      { carte: 'feu-perçant', lien: 'https://www.cardmarket.com/fr/Pokemon/Products/Singles/SV-Black-Star-Promos/Gouging-Fire-ex-SVP', type: 'promo', serie: 'sv black star promo', etat: 'nm', numero: 'promo', langue: 'fr' }];
+    const runJob = async (commit) => { let [, j] = await call('/api/import', { rows, commit }); for (let k = 0; k < 40; k++) { await new Promise((r) => setTimeout(r, 300)); [, j] = await call('/api/import/' + j.job); if (j.done) return j; } throw new Error('import trop long'); };
+    let j = await runJob(false);
+    assert.deepStrictEqual(j.results.map((r) => r.status), ['ok', 'ok', 'introuvable', 'introuvable'], 'analyse : ' + JSON.stringify(j.results.map((r) => r.reason)));
+    assert.deepStrictEqual([j.results[0].id, j.results[1].id, j.results[1].lang], ['swsh3-136', 'SV2a-201', 'ja']);
+    assert.ok(/nom différent/.test(j.results[2].reason), 'nom qui ne colle pas : non importé');
+    [s, b] = await call('/api/state'); const before = b.cards['swsh3-136']?.qty || 0; assert.ok(!b.cards['SV2a-201'], 'analyse à blanc : rien ajouté');
+    j = await runJob(true);
+    [s, b] = await call('/api/state');
+    assert.strictEqual(b.cards['swsh3-136'].qty, before + 1, 'carte existante : quantité +1');
+    assert.deepStrictEqual([b.cards['SV2a-201'].lang, b.cards['SV2a-201'].condition, b.cards['SV2a-201'].price.ref], ['ja', 'EX', 336.49], 'carte japonaise importée avec état et cote');
+    await call('/api/cards/SV2a-201', {}, 'DELETE');
+    [s] = await call('/api/import', { rows: [] }); assert.strictEqual(s, 400);
 
     // cartes japonaises
     [s, b] = await call('/api/search?q=drac&lang=ja'); assert.strictEqual(b[0]?.id, 'SV2a-201', 'recherche japonaise par nom français'); assert.strictEqual(b[0].lang, 'ja');

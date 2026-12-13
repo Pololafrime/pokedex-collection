@@ -32,11 +32,13 @@ const tcg = async (p) => {
   return r.json();
 };
 
-// Cardmarket : champs sans suffixe = carte normale (ou holo pour une rare holo), suffixe "-holo" = reverse.
-// Prix de référence = moyenne des ventes 30 j (moins instable que la tendance).
-function pickPrice(cm, variant = 'normal') {
+// Cardmarket : champs sans suffixe = version non brillante, suffixe "-holo" = version brillante.
+// Reverse → "-holo". Carte qui n'existe qu'en holo (ex. Gold Star : pas de normale, pas de reverse) → "-holo" aussi,
+// sinon on lirait le prix de ventes parasites. Prix de référence = moyenne des ventes 30 j.
+function pickPrice(cm, variant = 'normal', variants = null) {
   if (!cm) return null;
-  const s = variant === 'reverse' ? '-holo' : '';
+  const holoOnly = variants && variants.normal === false && variants.reverse === false;
+  const s = variant === 'reverse' || holoOnly ? '-holo' : '';
   const g = (k) => cm[k + s] ?? null;
   const ref = g('avg30') ?? g('trend') ?? g('avg');
   if (ref == null) return null;
@@ -76,7 +78,7 @@ async function refreshAll() {
     for (const card of Object.values(db.cards)) {
       try {
         const f = await fetchCard(card.id);
-        applyPrice(card, pickPrice(f.cm, card.variant));
+        applyPrice(card, pickPrice(f.cm, card.variant, f.variants));
         card.image = f.image || card.image; card.variants = f.variants || card.variants;
       } catch (e) { console.warn('prix', card.key || card.id, e.message); }
       await new Promise((r) => setTimeout(r, 300)); // reste poli avec l'API gratuite
@@ -173,7 +175,7 @@ async function handle(req, res) {
     if (db.cards[key]) { db.cards[key].qty++; save(); return send(res, 200, db.cards[key]); }
     const { cm, ...f } = await fetchCard(id);
     const card = { ...f, key, variant, price: null, qty: 1, fav: false, paid: null, condition: 'NM', added: new Date().toISOString() };
-    applyPrice(card, pickPrice(cm, variant));
+    applyPrice(card, pickPrice(cm, variant, f.variants));
     db.cards[key] = card; save();
     return send(res, 200, card);
   }

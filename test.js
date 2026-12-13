@@ -12,6 +12,8 @@ assert.strictEqual(pickPrice(cm).ref, 8, 'normale = moyenne 30 j');
 assert.strictEqual(pickPrice(cm, 'reverse').ref, 35, 'reverse = champs -holo');
 assert.strictEqual(pickPrice({ trend: 7 }).ref, 7, 'repli sur la tendance');
 assert.strictEqual(pickPrice({ trend: 7 }, 'reverse'), null, 'pas de prix reverse inventé');
+assert.strictEqual(pickPrice({ avg30: 12, 'avg30-holo': 184 }, 'normal', { normal: false, holo: true, reverse: false }).ref, 184, 'carte holo seule (Gold Star) = champs -holo');
+assert.strictEqual(pickPrice({ avg30: 20, 'avg30-holo': 30 }, 'normal', { normal: false, holo: true, reverse: true }).ref, 20, 'holo rare moderne : normale = holo, -holo = reverse');
 
 const card = (lang) => ({ id: 'swsh3-136', localId: '136', name: lang === 'fr' ? 'Dracaufeu VMAX' : 'Charizard VMAX', rarity: 'Rare',
   image: lang === 'en' ? 'https://assets.tcgdex.net/en/swsh/swsh3/136' : undefined, set: { name: 'Ténèbres Embrasées', cardCount: { official: 189 } },

@@ -133,6 +133,30 @@ dialog::backdrop{background:rgba(3,5,14,.75);backdrop-filter:blur(3px)}
 .kv div{background:rgba(0,0,0,.25);border:1px solid var(--line);border-radius:12px;padding:8px 10px}.kv small{color:var(--mute);display:block;font-size:12px}.kv b{font-family:Fredoka,Inter,sans-serif;font-size:15px;font-weight:600;color:var(--gold2)}
 svg.spark{width:100%;height:80px;display:block;filter:drop-shadow(0 0 6px rgba(255,93,115,.5))}
 @media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 14px;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
+/* Classeurs : couvertures, pages de 9 pochettes, cartes manquantes grisées */
+.covers{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,190px),1fr));gap:12px;margin:10px 0 14px}
+.cover{position:relative;text-align:start;display:grid;gap:6px;min-height:110px;padding:14px 14px 12px 26px;border-radius:12px;color:var(--ink);font-weight:500;background:linear-gradient(135deg,#2a1f4a,#1a1533 60%,#251a3f);border:1px solid rgba(245,196,81,.25);box-shadow:0 10px 24px -14px #000,inset 0 1px 0 rgba(255,255,255,.08)}
+.cover::before{content:"";position:absolute;left:8px;top:14px;bottom:14px;width:8px;background:radial-gradient(circle,#0b0f1e 3px,transparent 3.5px) 0 0/8px 22px repeat-y}
+.cover:hover{border-color:var(--gold);filter:none}
+.cover b{font-family:Fredoka,Inter,sans-serif;font-size:16px;font-weight:600;color:var(--gold2)}
+.prog{height:6px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden}.prog i{display:block;height:100%;background:linear-gradient(90deg,var(--gold),var(--up))}
+.sets{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:8px}
+.setrow{display:grid;grid-template-columns:64px minmax(0,1fr);gap:10px;align-items:center;text-align:start;min-height:52px;padding:6px 10px;border-radius:10px;color:var(--ink);font-weight:500;background:rgba(255,255,255,.04);border:1px solid var(--line);box-shadow:none}
+.setrow img{width:64px;height:32px;object-fit:contain}
+.setrow:hover{border-color:rgba(245,196,81,.5);filter:none}
+.pages{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:14px;margin-top:10px;align-items:start}
+.page{position:relative;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:start;gap:7px;padding:10px 10px 10px 22px;border-radius:12px;background:linear-gradient(160deg,#151c36,#0f1429);border:1px solid rgba(255,255,255,.07);box-shadow:inset 0 0 30px rgba(0,0,0,.5)}
+.page::before{content:"";position:absolute;left:6px;top:20px;bottom:20px;width:9px;background:radial-gradient(circle,#05070f 3.5px,rgba(255,255,255,.12) 4px,transparent 4.5px) 0 0/9px 33% repeat-y}
+.pocket{position:relative;display:grid;align-content:start;gap:3px;padding:4px;border-radius:7px;background:linear-gradient(160deg,rgba(255,255,255,.08),rgba(255,255,255,.02));border:1px solid rgba(255,255,255,.1)}
+.pocket img{width:100%;aspect-ratio:63/88;object-fit:cover;border-radius:5px;background:#0d1226;cursor:pointer}
+.pocket.miss img{filter:grayscale(1) brightness(.4) contrast(.9);opacity:.75}
+.pocket .n{font-size:11px;line-height:1.2;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pocket.own .n{color:var(--ink)}
+.pocket .q{position:absolute;top:7px;left:7px;font-size:10px;font-weight:800;background:var(--gold);color:#1a1300;border-radius:5px;padding:0 5px}
+.pocket .w{position:absolute;top:7px;right:7px;font-size:12px;color:var(--red)}
+.acts{display:flex;gap:3px;flex-wrap:wrap}
+.pocket .acts{flex-wrap:nowrap}.pocket .acts button{flex:1 1 auto;padding:0 3px}
+button.xs{min-height:22px;padding:0 6px;font-size:10px;border-radius:6px;box-shadow:none}
 @media (max-width:600px){input,select,textarea{font-size:16px}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.c,.hero{transform:none!important}}
 </style>
@@ -157,6 +181,7 @@ svg.spark{width:100%;height:80px;display:block;filter:drop-shadow(0 0 6px rgba(2
       <button role="tab" data-v="surveillance">Surveillance</button>
       <button role="tab" data-v="ventes">Achats / ventes</button>
       <button role="tab" data-v="collection">Collection</button>
+      <button role="tab" data-v="classeurs">Classeurs</button>
       <button role="tab" data-v="ajouter">+ Ajouter</button>
     </nav>
   </div>
@@ -243,6 +268,28 @@ svg.spark{width:100%;height:80px;display:block;filter:drop-shadow(0 0 6px rgba(2
       </select>
     </div>
     <div class="grid" id="gCollection"></div>
+  </section>
+
+  <section id="v-classeurs" data-view class="hidden">
+    <div id="shelf">
+      <h2 style="font-size:20px">Mes classeurs</h2>
+      <div class="covers" id="covers"></div>
+      <form class="bar" id="newBinder">
+        <input name="name" placeholder="Nouveau classeur, ex. Mes Dracaufeu" required maxlength="80" style="flex:1 1 220px" aria-label="Nom du nouveau classeur">
+        <select name="lang" aria-label="Langue des cartes"><option value="fr">Cartes françaises</option><option value="ja">Cartes japonaises</option></select>
+        <button>Créer un classeur vide</button>
+      </form>
+      <h2 style="font-size:20px;margin-top:18px">Explorer une extension</h2>
+      <p class="mute" style="margin:4px 0 10px">Tape le nom d'une extension : toutes ses cartes s'affichent, celles qui te manquent en gris. Tu peux en faire un classeur en un clic.</p>
+      <form class="bar" id="setSearch">
+        <input type="search" id="setQ" placeholder="ex. 151, Évolutions, Ténèbres Embrasées" style="flex:1 1 220px" aria-label="Nom de l'extension">
+        <select id="setLang" aria-label="Langue"><option value="fr">Françaises</option><option value="ja">Japonaises</option></select>
+        <button>Chercher</button>
+      </form>
+      <p class="mute msg" id="setMsg" role="status"></p>
+      <div class="sets" id="sets"></div>
+    </div>
+    <div id="book" class="hidden"></div>
   </section>
 
   <section id="v-ajouter" data-view class="hidden">
@@ -361,8 +408,60 @@ function render() {
   $('#trafficEst').textContent = `Estimation : ${favs} carte(s) surveillée(s) × une recherche toutes les ${fee().scanMinutes} min ${fee().feedOn ? ` + flux toutes les ${fee().feedMinutes} min` : ''} ${qh ? `, pause de ${fee().quietStart} h à ${fee().quietEnd} h` : ''} ≈ ${(per * active * (favs * 43200 / fee().scanMinutes + (fee().feedOn ? 43200 / fee().feedMinutes : 0)) / 1e9).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Go de proxy par mois (${T && T.searches ? 'moyenne mesurée : ' + Math.round(per / 1e3) + ' Ko par recherche' : 'environ 750 Ko par recherche'}).`;
   renderDeals(deals);
   renderTrades();
+  renderShelf(); if (book && !$('#v-classeurs').classList.contains('hidden')) renderBook();
   notify(deals);
 }
+
+// ---------- classeurs ----------
+let book = null; // { kind: 'set' | 'binder', id, lang, filter }
+const setData = new Map();
+const cardKey = (c) => c.variant === 'reverse' ? c.id + '@reverse' : c.id;
+const ownedOf = (c) => S.cards[cardKey(c)];
+const ownCount = (cards) => cards.filter((c) => ownedOf(c)?.qty > 0).length;
+function renderShelf() {
+  $('#covers').innerHTML = (S.binders || []).map((b) => { const n = ownCount(b.cards), t = b.cards.length, pc = t ? Math.round(n / t * 100) : 0;
+    return `<button class="cover" data-openbinder="${esc(b.id)}"><b>${esc(b.name)}</b><span class="mute" style="font-size:12px">${b.lang === 'ja' ? 'Japonaises · ' : ''}${n} / ${t} cartes · ${pc} %</span><span class="prog"><i style="width:${pc}%"></i></span></button>`; }).join('')
+    || '<div class="empty" style="grid-column:1/-1">Aucun classeur pour l\'instant. Crée-en un vide, ou à partir d\'une extension ci-dessous.</div>';
+}
+async function openBook(next) {
+  book = { filter: 'all', ...next };
+  if (book.kind === 'set' && !setData.has(book.lang + book.id)) {
+    $('#book').innerHTML = '<p class="mute">Chargement de l\'extension…</p>'; $('#shelf').classList.add('hidden'); $('#book').classList.remove('hidden');
+    try { setData.set(book.lang + book.id, await api(`/api/sets/${encodeURIComponent(book.id)}?lang=${book.lang}`)); }
+    catch (e) { $('#book').innerHTML = `<p class="down">Impossible de charger l'extension : ${esc(e.message)}</p><button class="ghost" data-closebook>← Retour</button>`; return; }
+  }
+  renderBook();
+}
+function renderBook() {
+  if (!book) { $('#shelf').classList.remove('hidden'); $('#book').classList.add('hidden'); return; }
+  const isSet = book.kind === 'set', binder = !isSet && (S.binders || []).find((b) => b.id === book.id);
+  const data = isSet ? setData.get(book.lang + book.id) : binder;
+  if (!data) { book = null; return renderBook(); }
+  const lang = isSet ? book.lang : binder.lang;
+  const all = (isSet ? data.cards.map((c) => ({ ...c, lang, variant: 'normal' })) : data.cards);
+  const n = ownCount(all), pc = all.length ? Math.round(n / all.length * 100) : 0;
+  const shown = all.filter((c) => book.filter === 'all' || (book.filter === 'own') === (ownedOf(c)?.qty > 0));
+  const pages = []; for (let i = 0; i < shown.length; i += 9) pages.push(shown.slice(i, i + 9));
+  $('#shelf').classList.add('hidden'); $('#book').classList.remove('hidden');
+  $('#book').innerHTML = `
+    <div class="bar" style="justify-content:space-between"><span class="bar" style="margin:0"><button class="ghost sm" data-closebook>← Classeurs</button>
+      <h2 style="font-size:20px">${esc(isSet ? data.name : binder.name)} ${lang === 'ja' ? '<span class="tag p">JAP</span>' : ''}</h2></span>
+      <span class="bar" style="margin:0">${isSet ? `<button class="sm" data-setbinder>Créer un classeur avec cette extension</button>`
+        : `<button class="ghost sm" data-renamebinder>Renommer</button><button class="ghost sm" data-delbinder style="color:var(--down)">Supprimer le classeur</button>`}</span></div>
+    <div class="bar"><b style="color:var(--gold2)">${n} / ${all.length} possédées · ${pc} %</b><span class="prog" style="flex:1 1 160px"><i style="width:${pc}%"></i></span>
+      <select id="bookFilter" aria-label="Afficher"><option value="all">Toutes</option><option value="own">Possédées</option><option value="miss">Manquantes</option></select></div>
+    ${!isSet ? `<form class="bar" id="bookAdd"><input type="search" id="bookQ" placeholder="Ajouter une carte : nom ${lang === 'ja' ? 'français du Pokémon ou identifiant' : 'de la carte'}" style="flex:1 1 220px" aria-label="Carte à ajouter">
+      <select id="bookVariant" aria-label="Version"><option value="normal">Normale / holo</option><option value="reverse">Reverse</option></select><button class="sm">Chercher</button></form><div class="acts" id="bookRes" style="margin-bottom:10px"></div>` : ''}
+    <div class="pages">${pages.map((pg) => `<div class="page">${pg.map((c) => { const o = ownedOf(c), own = o?.qty > 0, k = cardKey(c);
+      return `<div class="pocket ${own ? 'own' : 'miss'}" data-pk="${esc(k)}">${own ? `<span class="q">×${esc(o.qty)}</span>` : ''}${o?.fav ? '<span class="w" title="Surveillée">♥</span>' : ''}
+        <img src="${img(c)}" alt="${esc(c.name)}" loading="lazy" data-pocket="${esc(k)}">
+        <span class="n" title="${esc(c.name)}">${esc(c.localId)} · ${esc(c.name)}${c.variant === 'reverse' ? ' (rev.)' : ''}</span>
+        ${own ? `<span class="n" style="color:var(--gold2)">${eur(ref(o))}</span>` : `<span class="acts"><button class="xs" data-pkadd="${esc(k)}">Ajouter</button>${o?.fav ? '' : `<button class="xs ghost" data-pkwatch="${esc(k)}">Suivre</button>`}${!isSet ? `<button class="xs ghost" data-pkrm="${esc(k)}" title="Retirer du classeur" aria-label="Retirer du classeur" style="flex:0 0 auto">✕</button>` : ''}</span>`}
+      </div>`; }).join('')}</div>`).join('') || '<div class="empty">Aucune carte à afficher.</div>'}</div>`;
+  $('#bookFilter').value = book.filter;
+  book.cards = all;
+}
+const pocketCard = (k) => book?.cards?.find((c) => cardKey(c) === k);
 
 function marginHtml(x) {
   if (x.net == null) return '<span class="mute">cote inconnue : marge non calculable</span>';
@@ -484,6 +583,7 @@ function openCard(key) {
       </form>
       <p class="mute" style="font-size:14px;margin:0 0 12px">Cote perso : remplace la moyenne Cardmarket partout (valeur, marges). Utile pour les cartes chères ou rares. Quantité 0 = carte seulement surveillée.</p>
       ${links(c)}
+      ${(S.binders || []).length ? `<div class="bar" style="margin:12px 0 0"><select id="toBinder" aria-label="Classeur">${S.binders.map((b) => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('')}</select><button class="ghost sm" data-tobinder="${esc(key)}">Ajouter au classeur</button></div>` : ''}
       <div class="bar" style="margin:18px 0 0"><button id="save">Enregistrer</button><button class="ghost" id="close">Fermer</button><button class="ghost" id="del" style="color:var(--down)">Supprimer la carte</button></div>
       <p id="dlgMsg" role="status" class="down"></p>
     </div></div>`;
@@ -526,6 +626,7 @@ function show(v) {
   document.querySelectorAll('[data-view]').forEach((s) => s.classList.toggle('hidden', s.id !== 'v-' + v));
   document.querySelectorAll('nav button').forEach((b) => b.setAttribute('aria-selected', b.dataset.v === v));
   if (v === 'annonces') render();
+  if (v === 'classeurs') renderBook();
 }
 document.querySelector('nav').onclick = (e) => { const v = e.target.closest('button')?.dataset.v; if (v) location.hash = v; };
 addEventListener('hashchange', () => show(location.hash.slice(1)));
@@ -533,7 +634,7 @@ show(location.hash.slice(1));
 
 // ---------- actions ----------
 document.addEventListener('click', async (e) => {
-  const t = e.target.closest('button,[data-open]'); if (!t) return;
+  const t = e.target.closest('button,[data-open],[data-pocket]'); if (!t) return;
   try {
     if (t.dataset.hide) { await api('/api/deals/hide', { method: 'POST', body: { url: t.dataset.hide } }); S.deals = S.deals.filter((d) => d.url !== t.dataset.hide); return render(); }
     if (t.dataset.bought) {
@@ -548,6 +649,40 @@ document.addEventListener('click', async (e) => {
       const c = await api('/api/cards', { method: 'POST', body: { id: d.card.id, variant: d.card.variant, watch: true } });
       S.cards[K(c)] = c; return render();
     }
+    if (t.dataset.openbinder) return openBook({ kind: 'binder', id: t.dataset.openbinder });
+    if (t.dataset.openset) return openBook({ kind: 'set', id: t.dataset.openset, lang: t.dataset.lang });
+    if ('closebook' in t.dataset) { book = null; return renderBook(); }
+    if ('setbinder' in t.dataset) {
+      const d = setData.get(book.lang + book.id);
+      const b = await api('/api/binders', { method: 'POST', body: { name: d.name, setId: d.id, lang: book.lang } });
+      S.binders.push(b); return openBook({ kind: 'binder', id: b.id });
+    }
+    if ('renamebinder' in t.dataset) {
+      const b = S.binders.find((x) => x.id === book.id), n = prompt('Nouveau nom du classeur :', b.name);
+      if (n && n.trim()) { Object.assign(b, await api('/api/binders/' + b.id, { method: 'PATCH', body: { name: n } })); renderShelf(); renderBook(); } return;
+    }
+    if ('delbinder' in t.dataset) {
+      if (!confirm('Supprimer ce classeur ? Les cartes de ta collection ne sont pas touchées.')) return;
+      await api('/api/binders/' + book.id, { method: 'DELETE' }); S.binders = S.binders.filter((x) => x.id !== book.id); book = null; return render();
+    }
+    if (t.dataset.pocket) { const k = t.dataset.pocket; if (S.cards[k]) return openCard(k); return; }
+    if (t.dataset.pkadd || t.dataset.pkwatch) {
+      const c = pocketCard(t.dataset.pkadd || t.dataset.pkwatch); t.disabled = true; t.textContent = '…';
+      const r = await api('/api/cards', { method: 'POST', body: { id: c.id, variant: c.variant, lang: c.lang, watch: !!t.dataset.pkwatch } });
+      S.cards[K(r)] = r; return render();
+    }
+    if (t.dataset.pkrm) { const b = S.binders.find((x) => x.id === book.id); Object.assign(b, await api('/api/binders/' + b.id, { method: 'PATCH', body: { remove: t.dataset.pkrm } })); return render(); }
+    if (t.dataset.bookadd) {
+      const r = JSON.parse(t.dataset.bookadd), b = S.binders.find((x) => x.id === book.id);
+      Object.assign(b, await api('/api/binders/' + b.id, { method: 'PATCH', body: { add: { ...r, variant: $('#bookVariant').value, lang: b.lang } } }));
+      t.textContent = 'Ajoutée ✓'; t.disabled = true; renderShelf(); return;
+    }
+    if (t.dataset.tobinder !== undefined) {
+      const c = S.cards[t.dataset.tobinder], bid = $('#toBinder').value; if (!bid) return;
+      const b = S.binders.find((x) => x.id === bid);
+      Object.assign(b, await api('/api/binders/' + bid, { method: 'PATCH', body: { add: { id: c.id, lang: c.lang || 'fr', variant: c.variant || 'normal', name: c.name, localId: c.localId, image: c.image } } }));
+      t.textContent = `Ajoutée à « ${b.name} » ✓`; renderShelf(); return;
+    }
     if (t.dataset.sell) return openSell(t.dataset.sell);
     if (t.dataset.unsell) { const tr = S.trades.find((x) => x.id === t.dataset.unsell); Object.assign(tr, await api('/api/trades/' + tr.id, { method: 'PATCH', body: { sellPrice: null, sellFees: null, sellDate: null } })); return render(); }
     if (t.dataset.deltrade) {
@@ -561,6 +696,33 @@ document.addEventListener('click', async (e) => {
 });
 
 ['#filter', '#sort', '#pct', '#fSite', '#fCard', '#fMin', '#fSort', '#fNew', '#fSus'].forEach((s) => $(s).addEventListener(s === '#filter' ? 'input' : 'change', render));
+
+document.addEventListener('change', (e) => { if (e.target.id === 'bookFilter') { book.filter = e.target.value; renderBook(); } });
+document.addEventListener('submit', async (e) => {
+  if (e.target.id !== 'bookAdd') return;
+  e.preventDefault();
+  const q = $('#bookQ').value.trim(), b = S.binders.find((x) => x.id === book.id); if (q.length < 2) return;
+  $('#bookRes').innerHTML = '<span class="mute">Recherche…</span>';
+  try {
+    const res = await api('/api/search?q=' + encodeURIComponent(q) + (b.lang === 'ja' ? '&lang=ja' : ''));
+    $('#bookRes').innerHTML = res.slice(0, 24).map((c) => `<button class="xs ghost" data-bookadd="${esc(JSON.stringify({ id: c.id, name: c.name, localId: c.localId, image: c.image }))}">+ ${esc(c.name)} · ${esc(c.id)}</button>`).join('') || '<span class="mute">Aucune carte trouvée.</span>';
+  } catch (err) { $('#bookRes').innerHTML = `<span class="down">${esc(err.message)}</span>`; }
+});
+$('#newBinder').onsubmit = async (e) => {
+  e.preventDefault();
+  const b = await api('/api/binders', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) });
+  S.binders.push(b); e.target.reset(); openBook({ kind: 'binder', id: b.id });
+};
+$('#setSearch').onsubmit = async (e) => {
+  e.preventDefault();
+  const q = $('#setQ').value.trim(), lang = $('#setLang').value; if (!q) return;
+  $('#setMsg').textContent = 'Recherche…'; $('#sets').innerHTML = '';
+  try {
+    const res = await api(`/api/sets?q=${encodeURIComponent(q)}&lang=${lang}`);
+    $('#setMsg').textContent = res.length ? `${res.length} extension(s). Clique pour voir toutes ses cartes.` : 'Aucune extension trouvée.' + (lang === 'ja' ? ' Les extensions japonaises ont leur nom en japonais : essaie leur code (ex. SV2a).' : '');
+    $('#sets').innerHTML = res.map((x) => `<button class="setrow" data-openset="${esc(x.id)}" data-lang="${esc(lang)}">${safe(x.logo) ? `<img src="${esc(x.logo)}.png" alt="" loading="lazy">` : '<span></span>'}<span><b>${esc(x.name)}</b><br><span class="mute" style="font-size:12px">${esc(x.id)}${x.cardCount ? ' · ' + esc(x.cardCount.total ?? x.cardCount.official) + ' cartes' : ''}</span></span></button>`).join('');
+  } catch (err) { $('#setMsg').textContent = 'Erreur : ' + err.message; }
+};
 
 $('#fees').addEventListener('change', async () => {
   try { S.settings = await api('/api/settings', { method: 'PATCH', body: { ...Object.fromEntries(new FormData($('#fees'))), feedOn: $('#fees').elements.feedOn.checked, quietOn: $('#fees').elements.quietOn.checked } }); $('#feesMsg').textContent = 'Frais enregistrés, marges recalculées.'; render(); }
@@ -647,7 +809,7 @@ if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
 }
 
 load().catch((e) => { $('#rows').innerHTML = `<div class="empty">Impossible de charger : ${esc(e.message)}</div>`; });
-setInterval(() => { if (!$('#dlg').open) load().catch(() => {}); }, 60 * 1000); // annonces rafraîchies chaque minute
+setInterval(() => { if (!$('#dlg').open && !(document.activeElement && document.activeElement.closest?.('#book form'))) load().catch(() => {}); }, 60 * 1000); // annonces rafraîchies chaque minute
 }
 </script>
 </body>

@@ -19,12 +19,13 @@ const DEAL_TTL_DAYS = +process.env.DEAL_TTL_DAYS || 3; // annonce absente des sc
 const DEFAULT_SETTINGS = { buyFeePct: 5, buyFeeFixed: 0.7, shipIn: 3, sellFeePct: 5, shipOut: 2, scanMinutes: Math.max(+process.env.SCAN_MINUTES || 15, 2), feedOn: false, feedMinutes: 3, quietOn: true, quietStart: 1, quietEnd: 7 };
 
 // ---------- stockage ----------
-let db = { cards: {}, deals: [], hidden: [], trades: [], settings: { ...DEFAULT_SETTINGS }, lastRefresh: null };
+let db = { cards: {}, deals: [], hidden: [], trades: [], binders: [], settings: { ...DEFAULT_SETTINGS }, lastRefresh: null };
 try { db = { ...db, ...JSON.parse(fs.readFileSync(DATA, 'utf8')) }; } catch (e) {
   if (e.code !== 'ENOENT') { console.error('data.json illisible, arrêt pour ne rien écraser :', e.message); process.exit(1); }
 }
 db.settings = { ...DEFAULT_SETTINGS, ...db.settings };
 db.trades ||= [];
+db.binders ||= [];
 function save() {
   const tmp = DATA + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(db, null, 1));
@@ -124,6 +125,22 @@ async function refreshAll() {
     save();
   } finally { refreshing = false; }
 }
+
+// ---------- extensions ----------
+const setCache = new Map(); // « lang » → liste des extensions, « lang:id » → extension avec ses cartes ; 24 h
+async function cached(key, load) {
+  const hit = setCache.get(key);
+  if (hit && Date.now() - hit.at < 864e5) return hit.v;
+  const v = await load(); setCache.set(key, { v, at: Date.now() }); return v;
+}
+const LANGS = ['fr', 'ja'];
+const setsOf = (lang) => cached(lang, () => tcg(`/${lang}/sets`));
+const setOf = (lang, id) => cached(lang + ':' + id, async () => {
+  const st = await tcg(`/${lang}/sets/${encodeURIComponent(id)}`);
+  return { id: st.id, name: st.name, lang, logo: st.logo || null, cardCount: st.cardCount || null,
+    cards: (st.cards || []).map((c) => ({ id: c.id, localId: c.localId, name: c.name, image: c.image || null })) };
+});
+const ownedKey = (c) => keyOf(c.id, c.variant);
 
 // ---------- annonces ----------
 const httpsUrl = (u) => typeof u === 'string' && /^https:\/\//.test(u) ? u.slice(0, 600) : null;
@@ -587,6 +604,51 @@ async function handle(req, res) {
   }
 
   if (req.method === 'POST' && p === '/api/refresh') { refreshAll(); return send(res, 202, { started: true }); }
+
+  // Extensions : recherche par nom, puis toutes les cartes d'une extension.
+  if (req.method === 'GET' && p === '/api/sets') {
+    const lang = url.searchParams.get('lang') === 'ja' ? 'ja' : 'fr', q = norm(url.searchParams.get('q') || '').trim();
+    if (q.length < 1) return send(res, 200, []);
+    const list = (await setsOf(lang)).filter((x) => norm(x.name).includes(q) || norm(x.id) === q);
+    return send(res, 200, list.slice(0, 40).map((x) => ({ id: x.id, name: x.name, logo: x.logo || null, symbol: x.symbol || null, cardCount: x.cardCount || null, lang })));
+  }
+  const sm = p.match(/^\/api\/sets\/([\w.\-]+)$/);
+  if (req.method === 'GET' && sm) return send(res, 200, await setOf(url.searchParams.get('lang') === 'ja' ? 'ja' : 'fr', sm[1]));
+
+  // Classeurs personnalisés : vides, ou remplis avec toutes les cartes d'une extension.
+  if (req.method === 'POST' && p === '/api/binders') {
+    const b = await readBody(req), lang = b.lang === 'ja' ? 'ja' : 'fr';
+    let cards = [];
+    if (b.setId) {
+      if (!/^[\w.\-]+$/.test(String(b.setId))) return send(res, 400, { error: 'extension invalide' });
+      cards = (await setOf(lang, b.setId)).cards.map((c) => ({ ...c, lang, variant: 'normal' }));
+    }
+    const name = str(b.name, 80).trim();
+    if (!name) return send(res, 400, { error: 'nom du classeur obligatoire' });
+    const binder = { id: crypto.randomUUID(), name, setId: b.setId || null, lang, cards, created: new Date().toISOString() };
+    db.binders.push(binder); save();
+    return send(res, 200, binder);
+  }
+  const bm = p.match(/^\/api\/binders\/([\w-]+)$/);
+  if (bm && req.method === 'PATCH') {
+    const binder = db.binders.find((x) => x.id === bm[1]);
+    if (!binder) return send(res, 404, { error: 'classeur inconnu' });
+    const b = await readBody(req);
+    if ('name' in b) { const n = str(b.name, 80).trim(); if (!n) return send(res, 400, { error: 'nom vide' }); binder.name = n; }
+    if (b.add) {
+      const a = b.add;
+      if (typeof a.id !== 'string' || !/^[\w.\-]+$/.test(a.id)) return send(res, 400, { error: 'carte invalide' });
+      const c = { id: a.id, lang: a.lang === 'ja' ? 'ja' : 'fr', variant: a.variant === 'reverse' ? 'reverse' : 'normal', name: str(a.name, 80), localId: str(a.localId, 12), image: httpsUrl(a.image) };
+      if (!binder.cards.some((x) => ownedKey(x) === ownedKey(c))) binder.cards.push(c);
+    }
+    if (b.remove) binder.cards = binder.cards.filter((x) => ownedKey(x) !== b.remove);
+    save();
+    return send(res, 200, binder);
+  }
+  if (bm && req.method === 'DELETE') {
+    console.log('suppression classeur', bm[1], 'par', who(req));
+    db.binders = db.binders.filter((x) => x.id !== bm[1]); save(); return send(res, 200, { ok: true });
+  }
 
   // Réglages des frais pour la marge nette.
   if (req.method === 'PATCH' && p === '/api/settings') {

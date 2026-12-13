@@ -83,6 +83,7 @@ sudo certbot --nginx -d pokemon.mondomaine.fr
 - **Flux** (Réglages des frais → « Flux : toutes les nouvelles annonces ») : lit les dernières annonces Pokémon de Vinted toutes les N minutes, reconnaît la carte d'après le titre (nom FR/EN + « numéro/total », index TCGdex), calcule la marge et garde les annonces rentables (badge FLUX, expirent au bout de 24 h). Compte ~0,7 Mo de proxy par lecture.
 - **Cartes japonaises** : « + Ajouter » → Japonaise, recherche par nom français (ou identifiant, ex. SV2a-201). Cote Cardmarket de l'édition japonaise ; sur Vinted, seules les annonces qui précisent « jap/japonaise/JP » comptent (et inversement pour les cartes FR).
 - **Pause la nuit** (Réglages, par défaut 1 h → 7 h, heure de Paris) : aucun scan automatique, « Scanner maintenant » reste possible.
+- **Classeurs** (onglet Classeurs) : classeurs personnalisés, vides ou remplis depuis une extension, en pages de 9 pochettes ; les cartes manquantes sont grisées (boutons Ajouter / Suivre). « Explorer une extension » affiche toutes les cartes d'une extension par son nom.
 - **Sauvegardes** : copie quotidienne de `data.json` dans `backups/` (30 jours). Les suppressions sont tracées dans `journalctl -u pokedex`.
 
 ## Bons plans (Leboncoin / Vinted)

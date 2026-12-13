@@ -49,6 +49,9 @@ const card = (lang) => ({ id: 'swsh3-136', localId: '136', name: lang === 'fr' ?
 const mock = http.createServer((req, res) => {
   res.setHeader('Content-Type', 'application/json');
   if (req.url.startsWith('/fr/cards?name=')) return res.end(JSON.stringify([{ id: 'swsh3-136', localId: '136', name: 'Dracaufeu VMAX' }]));
+  if (req.url === '/fr/sets') return res.end(JSON.stringify([{ id: 'swsh3', name: 'Ténèbres Embrasées', cardCount: { total: 201, official: 189 } }, { id: 'base1', name: 'Set de Base' }]));
+  if (req.url === '/fr/sets/swsh3') return res.end(JSON.stringify({ id: 'swsh3', name: 'Ténèbres Embrasées', cardCount: { official: 189 },
+    cards: [{ id: 'swsh3-135', localId: '135', name: 'Noctali' }, { id: 'swsh3-136', localId: '136', name: 'Dracaufeu VMAX', image: 'https://assets.tcgdex.net/fr/swsh/swsh3/136' }] }));
   if (req.url === '/fr/cards' || req.url === '/en/cards') // liste complète pour l'index du flux
     return res.end(JSON.stringify([{ id: 'swsh3-136', localId: '136', name: req.url.startsWith('/fr') ? 'Dracaufeu VMAX' : 'Charizard VMAX' }, { id: 'base1-4', localId: '4', name: 'Dracaufeu' }]));
   if (/^\/catalog\?search_text=pokemon&/.test(req.url)) { // flux : dernières annonces Pokémon
@@ -145,6 +148,18 @@ const mock = http.createServer((req, res) => {
     [s, b] = await call('/api/settings', { shipIn: '4.5', scanMinutes: 20 }, 'PATCH'); assert.strictEqual(b.shipIn, 4.5); assert.strictEqual(b.scanMinutes, 20); assert.strictEqual(b.buyFeePct, 5);
     [s] = await call('/api/settings', { scanMinutes: 1 }, 'PATCH'); assert.strictEqual(s, 400, 'intervalle minimum 2 min');
     [s] = await call('/api/settings', { shipIn: '' }, 'PATCH'); assert.strictEqual(s, 400);
+
+    // extensions et classeurs
+    [s, b] = await call('/api/sets?q=tenebres'); assert.strictEqual(b[0]?.id, 'swsh3', 'recherche d\'extension sans accents');
+    [s, b] = await call('/api/sets/swsh3'); assert.strictEqual(b.cards.length, 2);
+    [s, b] = await call('/api/binders', { name: 'Ténèbres', setId: 'swsh3' });
+    const bid = b.id; assert.strictEqual(b.cards.length, 2, 'classeur rempli depuis l\'extension');
+    [s] = await call('/api/binders', { name: '  ' }); assert.strictEqual(s, 400, 'nom obligatoire');
+    [s, b] = await call('/api/binders/' + bid, { add: { id: 'swsh3-136', variant: 'reverse', name: 'Dracaufeu VMAX', localId: '136' } }, 'PATCH'); assert.strictEqual(b.cards.length, 3);
+    [s, b] = await call('/api/binders/' + bid, { add: { id: 'swsh3-136', variant: 'reverse' } }, 'PATCH'); assert.strictEqual(b.cards.length, 3, 'pas de doublon');
+    [s, b] = await call('/api/binders/' + bid, { remove: 'swsh3-135', name: 'Mon classeur' }, 'PATCH'); assert.deepStrictEqual([b.cards.length, b.name], [2, 'Mon classeur']);
+    [s] = await call('/api/binders/' + bid, { add: { id: '../x' } }, 'PATCH'); assert.strictEqual(s, 400);
+    [s] = await call('/api/binders/' + bid, {}, 'DELETE'); [s, b] = await call('/api/state'); assert.strictEqual(b.binders.length, 0);
 
     // cartes japonaises
     [s, b] = await call('/api/search?q=drac&lang=ja'); assert.strictEqual(b[0]?.id, 'SV2a-201', 'recherche japonaise par nom français'); assert.strictEqual(b[0].lang, 'ja');

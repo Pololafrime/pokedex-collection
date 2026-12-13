@@ -762,7 +762,13 @@ async function runImport(commit) {
   $('#impCheck').disabled = $('#impGo').disabled = false;
 }
 $('#impCheck').onclick = () => runImport(false);
-$('#impGo').onclick = () => { if (confirm('Ajouter à ta collection toutes les cartes reconnues (statut OK) ?')) runImport(true); };
+// Confirmation dans la page : premier clic = demande, second clic (dans les 8 s) = import.
+let impArmed = null;
+$('#impGo').onclick = () => {
+  const b = $('#impGo');
+  if (!impArmed) { b.textContent = 'Confirmer : ajouter les cartes reconnues'; impArmed = setTimeout(() => { impArmed = null; b.textContent = 'Importer les cartes reconnues'; }, 8000); return; }
+  clearTimeout(impArmed); impArmed = null; b.textContent = 'Importer les cartes reconnues'; runImport(true);
+};
 
 $('#fees').addEventListener('change', async () => {
   try { S.settings = await api('/api/settings', { method: 'PATCH', body: { ...Object.fromEntries(new FormData($('#fees'))), feedOn: $('#fees').elements.feedOn.checked, quietOn: $('#fees').elements.quietOn.checked } }); $('#feesMsg').textContent = 'Frais enregistrés, marges recalculées.'; render(); }

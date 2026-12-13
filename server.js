@@ -179,20 +179,29 @@ function countBytes(n) {
 }
 async function vget(target, headers) { const r = await httpGet(target, headers); countBytes(r.bytes); return r; }
 
+// En-têtes d'une vraie navigation Chrome : sans eux, l'anti-robot de Vinted refuse la page d'accueil même depuis une IP résidentielle.
+const NAV = { ...H, Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+  'Sec-Ch-Ua': '"Chromium";v="131", "Google Chrome";v="131", "Not_A Brand";v="24"', 'Sec-Ch-Ua-Mobile': '?0', 'Sec-Ch-Ua-Platform': '"macOS"',
+  'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Site': 'none', 'Sec-Fetch-User': '?1', 'Upgrade-Insecure-Requests': '1' };
+const API_H = { 'Sec-Ch-Ua': NAV['Sec-Ch-Ua'], 'Sec-Ch-Ua-Mobile': '?0', 'Sec-Ch-Ua-Platform': '"macOS"', 'Sec-Fetch-Dest': 'empty', 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Site': 'same-origin' };
+// Quelle protection a refusé ? (aide à choisir la parade)
+const blocker = (r) => /datadome/i.test(JSON.stringify(r.headers) + r.text.slice(0, 3000)) ? 'DataDome'
+  : /cloudflare|cf-ray|just a moment/i.test(JSON.stringify(r.headers) + r.text.slice(0, 3000)) ? 'Cloudflare' : 'inconnue';
+
 async function vintedSession() {
-  const r = await vget(VINTED + '/', H);
+  const r = await vget(VINTED + '/', NAV);
   const raw = [].concat(r.headers['set-cookie'] || []);
   vintedCookie = raw.map((c) => c.split(';')[0].trim()).filter(Boolean).join('; ');
   if (!/access_token_web=/.test(vintedCookie))
-    throw new Error(`Vinted refuse la session (HTTP ${r.status}) — ${proxyUrl() ? 'le proxy est bloqué lui aussi' : 'IP du VPS bloquée : configure un proxy'}`);
+    throw new Error(`Vinted refuse la session (HTTP ${r.status}, protection ${blocker(r)}) — ${proxyUrl() ? 'même via le proxy' : 'IP du VPS bloquée : configure un proxy'}`);
 }
 async function vintedSearch(text, priceTo) {
   if (!vintedCookie) await vintedSession();
   const qs = new URLSearchParams({ search_text: text, order: 'newest_first', per_page: String(PER_PAGE), ...(priceTo ? { price_to: String(priceTo), currency: 'EUR' } : {}) });
   for (let i = 0; i < 2; i++) {
-    const r = await vget(`${VINTED}/api/v2/catalog/items?${qs}`, { ...H, Accept: 'application/json', Cookie: vintedCookie });
+    const r = await vget(`${VINTED}/api/v2/catalog/items?${qs}`, { ...H, ...API_H, Accept: 'application/json, text/plain, */*', Referer: VINTED + '/catalog', Cookie: vintedCookie });
     if (r.status === 401 && i === 0) { await vintedSession(); continue; } // session expirée
-    if (r.status !== 200) throw new Error(`Vinted HTTP ${r.status}`);
+    if (r.status !== 200) throw new Error(`Vinted HTTP ${r.status} (protection ${blocker(r)})`);
     return JSON.parse(r.text).items || [];
   }
   return [];

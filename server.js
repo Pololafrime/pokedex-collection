@@ -208,7 +208,17 @@ const keyOf =(id, variant) => variant === 'reverse' ? id + '@reverse' : id;
 
 const INDEX = path.join(__dirname, 'public', 'index.html');
 
+// Icônes servies sans mot de passe : l'iPhone et Android les récupèrent sans identifiants pour les raccourcis.
+const STATIC = { '/icon.svg': 'image/svg+xml', '/icon-180.png': 'image/png', '/icon-192.png': 'image/png', '/icon-512.png': 'image/png',
+  '/manifest.webmanifest': 'application/manifest+json', '/favicon.ico': 'image/png', '/apple-touch-icon.png': 'image/png' };
+const STATIC_FILE = { '/favicon.ico': '/icon-192.png', '/apple-touch-icon.png': '/icon-180.png' };
+
 async function handle(req, res) {
+  const sp = req.url.split('?')[0];
+  if (req.method === 'GET' && STATIC[sp]) {
+    res.writeHead(200, { 'Content-Type': STATIC[sp], 'Cache-Control': 'public, max-age=86400' });
+    return res.end(fs.readFileSync(path.join(__dirname, 'public', STATIC_FILE[sp] || sp)));
+  }
   if (!authOk(req)) {
     res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Collection Pokemon"' });
     return res.end('Mot de passe requis');

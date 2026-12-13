@@ -85,6 +85,9 @@ const mock = http.createServer((req, res) => {
     const v11 = b.deals.find((d) => d.url === 'https://www.vinted.fr/items/11-x');
     assert.ok(v11 && v11.price === 99 && v11.cardKey === 'swsh3-136@reverse' && v11.image, 'annonce Vinted reconnue');
     assert.ok(!b.deals.some((d) => /items\/1[23]$/.test(d.url)), 'lot et version normale écartés');
+    for (const f of ['/icon.svg', '/icon-180.png', '/apple-touch-icon.png', '/favicon.ico', '/manifest.webmanifest']) {
+      const r = await fetch('http://127.0.0.1:3917' + f); assert.strictEqual(r.status, 200, f + ' sans mot de passe');
+    }
     const html = await fetch('http://127.0.0.1:3917/', { headers: auth }); assert.ok((await html.text()).includes('Meilleures annonces'));
     console.log('OK : tous les tests passent');
   } finally { srv.kill(); mock.close(); }

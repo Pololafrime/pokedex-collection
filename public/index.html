@@ -159,6 +159,33 @@ svg.spark{width:100%;height:80px;display:block;filter:drop-shadow(0 0 6px rgba(2
 button.xs{min-height:22px;padding:0 6px;font-size:10px;border-radius:6px;box-shadow:none}
 @media (max-width:600px){input,select,textarea{font-size:16px}}
 body.guest .adm{display:none!important}
+
+/* ---------- Plus vivant : lumières qui dérivent, titre qui brille, entrées animées, cartes de valeur qui rayonnent ---------- */
+body::before{content:"";position:fixed;inset:-20%;z-index:-1;pointer-events:none;background:
+ radial-gradient(28vmax 28vmax at 20% 30%,rgba(122,92,255,.22),transparent 70%),
+ radial-gradient(24vmax 24vmax at 80% 70%,rgba(57,255,156,.10),transparent 70%),
+ radial-gradient(22vmax 22vmax at 60% 10%,rgba(245,196,81,.14),transparent 70%);animation:drift 28s ease-in-out infinite alternate}
+@keyframes drift{to{transform:translate3d(4%,-3%,0) rotate(8deg)}}
+header h1{background:linear-gradient(100deg,#c9932a 15%,#fff6d8 35%,var(--gold) 45%,#c9932a 60%,#ffe9a8 80%,#c9932a);background-size:250% 100%;-webkit-background-clip:text;background-clip:text;animation:shine 7s linear infinite}
+@keyframes shine{to{background-position:-250% 0}}
+.grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,172px),1fr));gap:14px}
+.c{transition:transform .18s ease,box-shadow .25s ease,border-color .25s}
+.c:hover{border-color:rgba(245,196,81,.45)}
+.c.tier2{border-color:rgba(173,140,255,.45);box-shadow:0 0 0 1px rgba(173,140,255,.25),0 10px 30px -12px rgba(173,140,255,.6)}
+.c.tier3{border-color:rgba(245,196,81,.6);box-shadow:0 0 0 1px rgba(245,196,81,.35),0 12px 34px -10px rgba(245,196,81,.55);animation:aura 3.5s ease-in-out infinite}
+@keyframes aura{50%{box-shadow:0 0 0 1px rgba(245,196,81,.55),0 14px 44px -8px rgba(245,196,81,.8)}}
+.c.tier3 .price b{background:linear-gradient(90deg,var(--gold2),#fff,var(--gold2));background-size:200%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shine 4s linear infinite}
+.intro .grid>.c,.intro .rows>.row,.intro .top3>.hero,.intro .stat{animation:pop .5s cubic-bezier(.2,.9,.3,1.25) both;animation-delay:calc(min(var(--i,0),24) * 35ms)}
+@keyframes pop{from{opacity:0;transform:translateY(14px) scale(.96)}}
+nav button{position:relative;transition:color .2s,background .2s}
+nav button[aria-selected=true]::after{content:"";position:absolute;left:12%;right:12%;bottom:0;height:3px;border-radius:3px;background:var(--holo);background-size:200%;animation:shine 3s linear infinite}
+button:not(.ghost):not(.fav){position:relative;overflow:hidden}
+button:not(.ghost):not(.fav)::after{content:"";position:absolute;inset:0;background:linear-gradient(110deg,transparent 35%,rgba(255,255,255,.55) 50%,transparent 65%);transform:translateX(-120%);transition:transform .6s}
+button:not(.ghost):not(.fav):hover::after{transform:translateX(120%)}
+.new{animation:blink 1.6s ease-in-out infinite}
+@keyframes blink{50%{box-shadow:0 0 20px rgba(255,93,115,.95);transform:scale(1.06)}}
+.row{transition:transform .15s,border-color .2s}
+.row:hover{transform:translateX(3px);border-color:rgba(245,196,81,.35)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.c,.hero{transform:none!important}}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0]?.cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
@@ -352,13 +379,29 @@ async function api(path, opt = {}) {
   return j;
 }
 const GUEST_VIEWS = ['collection', 'classeurs', 'ajouter'];
+let introDone = false;
+// Première ouverture : les éléments entrent l'un après l'autre et les montants défilent (pas aux rafraîchissements suivants).
+function intro() {
+  if (introDone) return; introDone = true;
+  document.body.classList.add('intro');
+  document.querySelectorAll('.grid, .rows, .top3, .stats').forEach((g) => [...g.children].forEach((el, i) => el.style.setProperty('--i', i)));
+  document.querySelectorAll('.stat .big').forEach((el) => {
+    const m = el.textContent.match(/^([+-]?)([\d\s  ]+(?:,\d+)?)/); if (!m) return;
+    const target = parseFloat(m[2].replace(/[\s  ]/g, '').replace(',', '.')), final = el.textContent, t0 = performance.now();
+    const step = (t) => { const k = Math.min(1, (t - t0) / 900), e = 1 - (1 - k) ** 3;
+      el.textContent = k < 1 ? final.replace(m[1] + m[2], m[1] + (target * e).toLocaleString('fr-FR', { minimumFractionDigits: m[2].includes(',') ? 2 : 0, maximumFractionDigits: m[2].includes(',') ? 2 : 0 })) : final;
+      if (k < 1) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  });
+  setTimeout(() => document.body.classList.remove('intro'), 2500);
+}
 const load = async () => {
   S = await api('/api/state');
   const guest = S.me && !S.me.admin, first = !document.body.dataset.me;
   document.body.classList.toggle('guest', !!guest); document.body.dataset.me = S.me?.name || '-';
   if (S.me?.name) { $('#who').textContent = S.me.name; $('#who').classList.remove('hidden'); $('#logout').classList.remove('hidden'); }
   if (first && guest && !GUEST_VIEWS.includes(location.hash.slice(1))) location.hash = 'collection';
-  render();
+  render(); intro();
 };
 
 // ---------- calculs ----------
@@ -401,7 +444,8 @@ function tile(c, mode) {
   const m = move(c);
   const deals = mode === 'watch' ? S.deals.map(enrich).filter((x) => x.d.cardKey === K(c) && !x.d.suspect) : [];
   const best = deals.reduce((b, x) => (x.net ?? -1e9) > (b?.net ?? -1e9) ? x : b, null);
-  return `<article class="c" data-key="${esc(K(c))}">
+  const v = ref(c) || 0;
+  return `<article class="c${v >= 100 ? ' tier3' : v >= 25 ? ' tier2' : ''}" data-key="${esc(K(c))}">
     <img src="${img(c)}" alt="${esc(c.name)}" loading="lazy" data-open>
     <button class="fav adm" data-fav aria-pressed="${c.fav}" aria-label="${c.fav ? 'Ne plus surveiller' : 'Surveiller'}">${c.fav ? '♥' : '♡'}</button>
     <h3>${esc(c.name)} ${tags(c)}</h3>

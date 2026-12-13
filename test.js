@@ -27,7 +27,11 @@ assert.ok(!matches(dra, 'Dracaufeu VMAX 136/189 reverse'), 'reverse ≠ normale'
 assert.ok(matches({ ...dra, variant: 'reverse' }, 'Dracaufeu VMAX reverse 136'));
 assert.ok(matches({ name: 'Rayquaza ☆', localId: '107', setTotal: 107 }, 'Rayquaza gold star 107/107 EX Deoxys'));
 assert.ok(matches({ name: 'Pikachu', localId: '025' }, 'pikachu 25/165'), 'zéros en tête ignorés');
-assert.ok(matches({ ...dra, nameEn: 'Charizard VMAX' }, 'Charizard VMAX 136/189 Darkness Ablaze'), 'titre en anglais');
+assert.ok(!matches({ ...dra, nameEn: 'Charizard VMAX' }, 'Charizard VMAX 136/189 Darkness Ablaze'), 'nom anglais seul = carte anglaise, écartée');
+assert.ok(matches({ ...dra, nameEn: 'Charizard VMAX' }, 'Charizard VMAX 136/189 version française'), 'nom anglais + mention FR acceptés');
+for (const t of ['Dracaufeu VMAX 136/189 anglais', 'Dracaufeu VMAX 136/189 ENG', 'Dracaufeu VMAX 136/189 allemande', 'Dracaufeu VMAX 136/189 italienne', 'Dracaufeu VMAX 136/189 coréenne'])
+  assert.ok(!matches(dra, t), 'autre langue écartée : ' + t);
+assert.ok(matches({ name: 'Mew ex', nameEn: 'Mew ex', localId: '151', setTotal: 165 }, 'Mew ex 151/165 en très bon état'), '« en » français ne compte pas comme anglais');
 assert.ok(!matches(dra, 'Dracaufeu VMAX 136/189 PSA 10'), 'carte gradée exclue');
 assert.ok(!matches(dra, 'Carte Pokémon Dracaufeu VMAX - 136/189 - Nova 9,5') && !matches(dra, 'Dracaufeu VMAX 136/189 SFG 9'), 'gradations françaises exclues');
 
@@ -58,7 +62,7 @@ const mock = http.createServer((req, res) => {
     return res.end(JSON.stringify([{ id: 'swsh3-136', localId: '136', name: req.url.startsWith('/fr') ? 'Dracaufeu VMAX' : 'Charizard VMAX' }, { id: 'base1-4', localId: '4', name: 'Dracaufeu' }]));
   if (/^\/catalog\?search_text=pokemon&/.test(req.url)) { // flux : dernières annonces Pokémon
     res.setHeader('Content-Type', 'text/x-component');
-    const feed = [{ id: 31, title: 'Carte Pokémon Charizard VMAX 136/189 Darkness Ablaze', price: { amount: '40' }, url: '/items/31' },
+    const feed = [{ id: 31, title: 'Carte Pokémon Charizard VMAX 136/189 VF', price: { amount: '40' }, url: '/items/31' },
       { id: 32, title: 'Dracaufeu VMAX 136/189', price: { amount: '99' }, url: '/items/32' },
       { id: 33, title: 'Pikachu 25/165', price: { amount: '1' }, url: '/items/33' },
       { id: 34, title: 'Lot Dracaufeu VMAX 136/189', price: { amount: '5' }, url: '/items/34' },
@@ -73,7 +77,9 @@ const mock = http.createServer((req, res) => {
       ...(global.sold11 ? [] : [{ id: 11, title: 'Dracaufeu VMAX reverse 136/189', price: { amount: '99.0', currencyCode: 'EUR' }, serviceFee: { amount: '5.65' }, url: '/items/11-x', thumbnailUrl: 'https://images1.vinted.net/a.jpg' }]),
       { id: 12, title: 'Lot Dracaufeu VMAX reverse', price: { amount: '20.0' }, url: '/items/12' },
       { id: 13, title: 'Dracaufeu VMAX 136/189', price: { amount: '50' }, url: '/items/13' },
-      { id: 21, title: 'Charizard VMAX reverse 136/189', price: { amount: '80' }, url: '/items/21' } ];
+      { id: 21, title: 'Charizard VMAX reverse 136/189 FR', price: { amount: '80' }, url: '/items/21' },
+      { id: 22, title: 'Charizard VMAX reverse 136/189', price: { amount: '80' }, url: '/items/22' },
+      { id: 23, title: 'Dracaufeu VMAX reverse 136/189 anglaise', price: { amount: '80' }, url: '/items/23' } ];
     res.setHeader('Content-Type', 'text/x-component');
     return res.end(items.map((it, i) => `${i}:["$","div",null,{"productItem":${JSON.stringify(it)}}]`).join('\n'));
   }
@@ -131,7 +137,8 @@ const mock = http.createServer((req, res) => {
     const v11 = b.deals.find((d) => d.url === 'https://www.vinted.fr/items/11-x');
     assert.ok(v11 && v11.price === 99 && v11.fee === 5.65 && v11.cardKey === 'swsh3-136@reverse' && v11.image, 'annonce Vinted reconnue, frais réels lus');
     assert.ok(!b.deals.some((d) => /items\/1[23]$/.test(d.url)), 'lot et version normale écartés');
-    assert.ok(b.deals.some((d) => d.url === 'https://www.vinted.fr/items/21'), 'annonce trouvée via le nom anglais');
+    assert.ok(b.deals.some((d) => d.url === 'https://www.vinted.fr/items/21'), 'annonce trouvée via le nom anglais + mention FR');
+    assert.ok(!b.deals.some((d) => /items\/2[23]$/.test(d.url)), 'cartes anglaises écartées (nom anglais seul, ou langue citée)');
     [s] = await call('/api/deals', { deals: [{ title: 'Dracaufeu VMAX reverse 020/189', price: 10, url: 'https://www.vinted.fr/items/99', site: 'Vinted', cardKey: 'swsh3-136@reverse' }] });
     global.sold11 = true;
     await call('/api/scan', {}); await new Promise((r) => setTimeout(r, 6500));

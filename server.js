@@ -443,14 +443,20 @@ const norm = (s) => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCa
 // Bruit : lots, produits scellés, faux, et cartes gradées (leur prix n'a rien à voir avec la cote d'une carte brute).
 const NOISE = /\b(lots?|booster|display|etb|coffret|proxy|fake|custom|classeur|pochette|sleeves?|jumbo|figurine|peluche|replique|reproduction|psa|pca|cgc|bgs|nova|sfg|ccc|collect ?aura|gradee?s?|graded|slab)\b/;
 const JP = /\b(jap|japs|japon|japonaise?s?|japanese|jp|jpn)\b/;
+// Autres langues que FR/JP : la cote Cardmarket est la même, mais une carte anglaise ou allemande n'est pas ce que tu cherches.
+const OTHER_LANG = /\b(anglaises?|anglais|english|eng|uk|us|allemande?s?|german|deutsch|ger|italienne?s?|italian|italiano|ita|espagnole?s?|spanish|espanol|esp|portugaise?s?|portugues|coreenne?s?|korean|kor|chinoise?s?|chinese|chn|simplified|traditional|neerlandaise?s?|dutch|polonaise?s?|polish|russe|thai|indonesienne?s?)\b/;
+const FR_MARK = /\b(fr|fra|francaise?s?|vf|version francaise)\b/;
+const hasName = (t, n) => { const w = nameWords(n); return w.length > 0 && w.every((x) => t.includes(x)); };
+// Langue de l'annonce : rejet si une autre langue est citée ; si seul le nom anglais apparaît, il faut une mention FR (sinon c'est une carte anglaise).
+const langOk = (t, card, ja) => !OTHER_LANG.test(t) && (ja || hasName(t, card.name) || FR_MARK.test(t));
 const nameWords = (name) => norm(name || '').replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length > 2);
 // Une annonce correspond si : tous les mots du nom FR ou EN, pas de bruit, bonne variante, et aucun AUTRE numéro de carte.
 // Renvoie false (rejet), 'sure' (numéro présent et identique) ou 'unsure' (aucun numéro dans le titre : à vérifier).
 function matches(card, title) {
   const t = norm(title);
   if (NOISE.test(t)) return false;
-  const okName = [card.name, card.nameEn].some((n) => { const w = nameWords(n); return w.length && w.every((x) => t.includes(x)); });
-  if (!okName || (card.variant === 'reverse') !== /\breverse\b/.test(t)) return false;
+  const okName = [card.name, card.nameEn].some((n) => hasName(t, n));
+  if (!okName || !langOk(t, card, card.lang === 'ja') || (card.variant === 'reverse') !== /\breverse\b/.test(t)) return false;
   if ((card.lang === 'ja') !== JP.test(t)) return false; // carte japonaise ⇔ annonce qui le précise (prix différents)
   const n = parseInt(card.localId, 10);
   if (isNaN(n)) return 'unsure';
@@ -544,7 +550,7 @@ async function identify(title) {
   const idx = await getIndex();
   for (const m of t.matchAll(/(?<!\d)(\d{1,3})\s*\/\s*(\d{1,3})(?!\d)/g)) {
     const n = +m[1], total = +m[2];
-    const named = (idx.get(n) || []).filter((c) => [c.name, c.nameEn].some((x) => { const w = nameWords(x); return w.length && w.every((y) => t.includes(y)); }));
+    const named = (idx.get(n) || []).filter((c) => [c.name, c.nameEn].some((x) => hasName(t, x)) && langOk(t, c, false));
     const found = [];
     for (const c of named.slice(0, 8)) { const f = await fullCard(c.id).catch(() => null); if (f && +f.setTotal === total) found.push(f); }
     if (found.length) {
@@ -626,14 +632,16 @@ const getSecret = () => {
   return secret;
 };
 const sign = (v) => crypto.createHmac('sha256', getSecret()).update(v).digest('base64url');
-const makeToken = (name) => { const v = Buffer.from(JSON.stringify([name, Date.now() + 365 * 864e5])).toString('base64url'); return v + '.' + sign(v); };
+const makeToken = (name) => { const v = Buffer.from(JSON.stringify([name, Date.now() + SESSION_HOURS * 36e5])).toString('base64url'); return v + '.' + sign(v); };
 const cookie = (req, k) => (req.headers.cookie || '').split(/;\s*/).map((x) => x.split('=')).find(([n]) => n === k)?.[1];
 function sessionUser(req, U) {
   const [v, sig] = String(cookie(req, 'sid') || '').split('.');
   if (!v || !sig || sig.length !== 43 || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(sign(v)))) return null;
-  try { const [name, exp] = JSON.parse(Buffer.from(v, 'base64url').toString()); return exp > Date.now() && U[name] ? { name, admin: !!U[name].admin } : null; } catch { return null; }
+  try { const [name, exp] = JSON.parse(Buffer.from(v, 'base64url').toString()); return exp > Date.now() && exp <= Date.now() + SESSION_HOURS * 36e5 + 6e4 && U[name] ? { name, admin: !!U[name].admin } : null; } catch { return null; }
 }
-const setSession = (req, res, name) => res.setHeader('Set-Cookie', `sid=${makeToken(name)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${365 * 86400}${req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`);
+// Connexion redemandée à chaque visite : cookie de session (effacé à la fermeture du navigateur) et jeton valable 12 h au plus.
+const SESSION_HOURS = 12;
+const setSession = (req, res, name) => res.setHeader('Set-Cookie', `sid=${makeToken(name)}; Path=/; HttpOnly; SameSite=Lax${req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`);
 const hashPassword = (pass) => { const salt = crypto.randomBytes(16); return { salt: salt.toString('hex'), hash: crypto.scryptSync(String(pass), salt, 64).toString('hex') }; }; // même format que user.js
 const checkPassword = (u, pass) => !!u && crypto.timingSafeEqual(crypto.scryptSync(String(pass), Buffer.from(u.salt, 'hex'), 64), Buffer.from(u.hash, 'hex'));
 // Qui fait la requête : compte connecté, ou administrateur implicite quand aucun compte n'existe (ancien fonctionnement).

@@ -13,11 +13,12 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pokeproxy-'));
 const key = path.join(dir, 'key.pem'), cert = path.join(dir, 'cert.pem');
 execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, '-days', '1', '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost'], { stdio: 'ignore' });
 
-const gz = (res, obj) => { res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' }); res.end(zlib.gzipSync(JSON.stringify(obj))); };
 const vinted = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (req, res) => {
-  if (req.url === '/') { res.setHeader('Set-Cookie', ['access_token_web=tok; Path=/']); return res.end('<html>'); }
-  if (req.url.startsWith('/api/v2/catalog/items') && /access_token_web=tok/.test(req.headers.cookie || ''))
-    return gz(res, { items: [{ id: 7, title: 'Dracaufeu VMAX 136/189', price: { amount: '60' }, url: 'https://www.vinted.fr/items/7' }] });
+  if (req.url.startsWith('/catalog?')) { // page HTML (flux RSC échappé dans self.__next_f.push), compressée
+    const flight = '3:["$","div",null,{"productItem":' + JSON.stringify({ id: 7, title: 'Dracaufeu VMAX 136/189', price: { amount: '60' }, url: '/items/7' }) + '}]';
+    res.writeHead(200, { 'Content-Type': 'text/html', 'Content-Encoding': 'gzip' });
+    return res.end(zlib.gzipSync('<!DOCTYPE html><html><body><script>self.__next_f.push([1,' + JSON.stringify(flight) + '])</script></body></html>'));
+  }
   res.statusCode = 401; res.end('{}');
 });
 let tunnels = 0, refused = 0;
@@ -55,7 +56,7 @@ Promise.all([vinted, proxy, tcg].map((s) => new Promise((r) => s.listen(0, '127.
   try {
     let s = await run('s3cret', 3931);
     assert.ok(s.proxy && s.scan.ok, 'scan via proxy : ' + s.scan.error);
-    assert.ok(tunnels >= 2, 'requêtes passées par le tunnel CONNECT');
+    assert.ok(tunnels >= 1, 'requêtes passées par le tunnel CONNECT');
     assert.strictEqual(s.deals[0]?.price, 60, 'réponse gzip décodée');
     assert.ok(s.traffic.bytes > 0, 'trafic compté');
     s = await run('mauvais', 3932);

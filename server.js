@@ -16,7 +16,7 @@ const REFRESH_HOURS = Math.min(+process.env.REFRESH_HOURS || 12, 500); // setInt
 const DEAL_TTL_DAYS = +process.env.DEAL_TTL_DAYS || 3; // annonce absente des scans depuis N jours = vendue/retirée
 
 // Frais par défaut (modifiables dans la page) : Vinted 5 % + 0,70 € côté acheteur, Cardmarket 5 % côté vendeur.
-const DEFAULT_SETTINGS = { buyFeePct: 5, buyFeeFixed: 0.7, shipIn: 3, sellFeePct: 5, shipOut: 2 };
+const DEFAULT_SETTINGS = { buyFeePct: 5, buyFeeFixed: 0.7, shipIn: 3, sellFeePct: 5, shipOut: 2, scanMinutes: Math.max(+process.env.SCAN_MINUTES || 15, 2) };
 
 // ---------- stockage ----------
 let db = { cards: {}, deals: [], hidden: [], trades: [], settings: { ...DEFAULT_SETTINGS }, lastRefresh: null };
@@ -128,15 +128,13 @@ function mergeDeals(list, now = Date.now()) {
 
 // ---------- scan Vinted automatique (API interne du site, comme son propre front) ----------
 const VINTED = process.env.VINTED_URL || 'https://www.vinted.fr';
-const SCAN_MINUTES = Math.max(+process.env.SCAN_MINUTES || 5, 2);
-const PER_PAGE = 40; // les plus récentes suffisent avec un scan toutes les 5 min, et ça économise le trafic du proxy
+const PAGE_SIZE = 96; // annonces par page de recherche Vinted (moins = liste complète)
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const H = { 'User-Agent': UA, 'Accept-Language': 'fr-FR,fr;q=0.9', 'Accept-Encoding': 'gzip, deflate, br' };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Proxy (résidentiel/ISP) pour Vinted : http://user:pass@hôte:port dans VINTED_PROXY ou le fichier .vinted-proxy (jamais exposé par l'API).
 const PROXY_FILE = path.join(__dirname, '.vinted-proxy');
 const proxyUrl = () => process.env.VINTED_PROXY || (fs.existsSync(PROXY_FILE) ? fs.readFileSync(PROXY_FILE, 'utf8').trim() : '');
-let vintedCookie = null;
 
 // GET sans dépendance : en direct, ou via tunnel CONNECT si un proxy est configuré. Réponse décompressée.
 function httpGet(target, headers) {
@@ -191,7 +189,7 @@ function curlGet(bin, target, headers) {
     const args = ['-s', '--compressed', '-D', hf, '-w', '\n__SIZE__%{size_download}', '--max-time', '30'];
     if (proxyUrl()) args.push('-x', proxyUrl());
     // Le script curl_chromeNNN envoie déjà les en-têtes de Chrome (User-Agent, sec-ch-ua…) : n'ajouter que la session.
-    for (const k of ['Cookie', 'Referer']) if (headers[k]) args.push('-H', `${k}: ${headers[k]}`);
+    for (const k of ['Cookie', 'Referer', 'RSC']) if (headers[k]) args.push('-H', `${k}: ${headers[k]}`);
     args.push(target);
     require('child_process').execFile(bin, args, { maxBuffer: 20e6, encoding: 'utf8' }, (err, stdout) => {
       let hdr = '';
@@ -220,33 +218,55 @@ async function vget(target, headers) {
 const NAV = { ...H, Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
   'Sec-Ch-Ua': '"Chromium";v="131", "Google Chrome";v="131", "Not_A Brand";v="24"', 'Sec-Ch-Ua-Mobile': '?0', 'Sec-Ch-Ua-Platform': '"macOS"',
   'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Site': 'none', 'Sec-Fetch-User': '?1', 'Upgrade-Insecure-Requests': '1' };
-const API_H = { 'Sec-Ch-Ua': NAV['Sec-Ch-Ua'], 'Sec-Ch-Ua-Mobile': '?0', 'Sec-Ch-Ua-Platform': '"macOS"', 'Sec-Fetch-Dest': 'empty', 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Site': 'same-origin' };
 // Quelle protection a refusé ? (aide à choisir la parade)
 const blocker = (r) => /datadome/i.test(JSON.stringify(r.headers) + r.text.slice(0, 3000)) ? 'DataDome'
   : /cloudflare|cf-ray|just a moment/i.test(JSON.stringify(r.headers) + r.text.slice(0, 3000)) ? 'Cloudflare' : 'inconnue';
 
-async function vintedSession() {
-  const r = await vget(VINTED + '/', NAV);
-  const raw = [].concat(r.headers['set-cookie'] || []);
-  vintedCookie = raw.map((c) => c.split(';')[0].trim()).filter(Boolean).join('; ');
-  if (!/access_token_web=/.test(vintedCookie))
-    throw new Error(`Vinted refuse la session (HTTP ${r.status}, protection ${blocker(r)}) — ${proxyUrl() ? 'même via le proxy' : 'IP du VPS bloquée : configure un proxy'}`);
+// Cookies renvoyés par Vinted/Cloudflare, réutilisés d'une recherche à l'autre comme le ferait un navigateur.
+const jar = new Map();
+const keepCookies = (r) => {
+  for (const c of [].concat(r.headers['set-cookie'] || [])) { const kv = c.split(';')[0], i = kv.indexOf('='); if (i > 0) jar.set(kv.slice(0, i).trim(), kv.slice(i + 1).trim()); }
+};
+const cookieHeader = () => [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
+
+// Le catalogue Vinted n'a plus d'API JSON publique (/api/v2/catalog/items répond 404 depuis fin 2026) :
+// les annonces arrivent dans la page, en flux React Server Components. On y lit les objets « productItem ».
+function flightText(text) {
+  if (!/<html/i.test(text.slice(0, 2000))) return text; // réponse RSC brute
+  let out = '';
+  for (const m of text.matchAll(/self\.__next_f\.push\(\[1,"((?:[^"\\]|\\.)*)"\]\)/g)) { try { out += JSON.parse('"' + m[1] + '"'); } catch {} }
+  return out;
+}
+function objectAt(s, start) { // objet JSON équilibré qui commence à s[start] === '{'
+  let depth = 0, inStr = false;
+  for (let i = start; i < s.length; i++) {
+    const ch = s[i];
+    if (inStr) { if (ch === '\\') i++; else if (ch === '"') inStr = false; }
+    else if (ch === '"') inStr = true;
+    else if (ch === '{') depth++;
+    else if (ch === '}' && --depth === 0) return s.slice(start, i + 1);
+  }
+  return null;
+}
+function parseCatalog(text) {
+  const s = flightText(text), items = new Map();
+  for (const m of s.matchAll(/"productItem":\{/g)) {
+    try { const it = JSON.parse(objectAt(s, m.index + m[0].length - 1)); if (it?.id != null && !items.has(it.id)) items.set(it.id, it); } catch {}
+  }
+  return [...items.values()];
 }
 async function vintedSearch(text, priceTo) {
-  if (!vintedCookie) await vintedSession();
-  const qs = new URLSearchParams({ search_text: text, order: 'newest_first', per_page: String(PER_PAGE), ...(priceTo ? { price_to: String(priceTo), currency: 'EUR' } : {}) });
-  for (let i = 0; i < 2; i++) {
-    const r = await vget(`${VINTED}/api/v2/catalog/items?${qs}`, { ...H, ...API_H, Accept: 'application/json, text/plain, */*', Referer: VINTED + '/catalog', Cookie: vintedCookie });
-    if (r.status === 401 && i === 0) { await vintedSession(); continue; } // session expirée
-    if (r.status !== 200) throw new Error(`Vinted HTTP ${r.status} (protection ${blocker(r)})`);
-    return JSON.parse(r.text).items || [];
-  }
-  return [];
+  const qs = new URLSearchParams({ search_text: text, order: 'newest_first', ...(priceTo ? { price_to: String(priceTo), currency: 'EUR' } : {}) });
+  const r = await vget(`${VINTED}/catalog?${qs}`, { ...NAV, RSC: '1', Referer: VINTED + '/catalog', Cookie: cookieHeader() });
+  keepCookies(r);
+  if (r.status !== 200) throw new Error(`Vinted HTTP ${r.status} (protection ${blocker(r)})${proxyUrl() ? '' : ' — IP du VPS bloquée : configure un proxy'}`);
+  db.traffic.searches = (db.traffic.searches || 0) + 1;
+  return parseCatalog(r.text);
 }
 
 const norm = (s) => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 // Bruit : lots, produits scellés, faux, et cartes gradées (leur prix n'a rien à voir avec la cote d'une carte brute).
-const NOISE = /\b(lots?|booster|display|etb|coffret|proxy|fake|custom|classeur|pochette|sleeves?|jumbo|figurine|peluche|replique|reproduction|psa|pca|cgc|bgs|gradee?s?|graded|slab)\b/;
+const NOISE = /\b(lots?|booster|display|etb|coffret|proxy|fake|custom|classeur|pochette|sleeves?|jumbo|figurine|peluche|replique|reproduction|psa|pca|cgc|bgs|nova|sfg|ccc|collect ?aura|gradee?s?|graded|slab)\b/;
 const nameWords = (name) => norm(name || '').replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length > 2);
 // Une annonce correspond si : tous les mots du nom FR ou EN, pas de bruit, pas un autre numéro, bonne variante.
 function matches(card, title) {
@@ -259,32 +279,27 @@ function matches(card, title) {
   return (card.variant === 'reverse') === /\breverse\b/.test(t);
 }
 function toDeal(card, it) {
-  const price = typeof it.price === 'object' ? +it.price?.amount : +it.price;
-  const ref = cote(card);
-  return { title: String(it.title || '').slice(0, 200), price, site: 'Vinted', cardKey: card.key || card.id,
-    url: httpsUrl(it.url) || `${VINTED}/items/${encodeURIComponent(it.id)}`, image: httpsUrl(it.photo?.url),
+  const amt = (x) => (x == null ? NaN : +(typeof x === 'object' ? x.amount : x));
+  const price = amt(it.price), fee = amt(it.serviceFee), ref = cote(card);
+  const rel = typeof it.url === 'string' && it.url.startsWith('/') ? 'https://www.vinted.fr' + it.url : null;
+  return { title: String(it.title || '').slice(0, 200), price, fee: Number.isFinite(fee) ? fee : null, site: 'Vinted', cardKey: card.key || card.id,
+    url: httpsUrl(it.url) || rel || `https://www.vinted.fr/items/${encodeURIComponent(it.id)}`, image: httpsUrl(it.thumbnailUrl || it.photo?.url),
     location: '', suspect: !!(ref && price < ref * 0.2), note: '' };
 }
 
 let scanTimer = null, scanning = false;
 async function scanCard(c) {
-  const q = (n) => `pokemon ${n.replace(/[☆★]/g, '')}${c.variant === 'reverse' ? ' reverse' : ''}`;
-  const names = [...new Set([c.name, c.nameEn].filter(Boolean))];
+  // Une recherche par carte (nom FR) : le trafic du proxy dépend du nombre de recherches, pas du nombre d'annonces.
   const ref = cote(c), priceTo = Math.ceil(Math.max(ref ? ref * 1.5 : 0, c.maxBuy || 0)) || null;
-  let all = [], complete = true;
-  for (const n of names) {
-    const items = await vintedSearch(q(n), priceTo);
-    if (items.length >= PER_PAGE) complete = false;
-    all = all.concat(items);
-    await sleep(3000 + Math.random() * 2000); // rythme humain entre deux recherches
-  }
-  const deals = [...new Map(all.filter((it) => matches(c, it.title)).map((it) => [String(it.id), toDeal(c, it)])).values()].filter((d) => d.price >= 0);
+  const items = await vintedSearch(`pokemon ${c.name.replace(/[☆★]/g, '')}${c.variant === 'reverse' ? ' reverse' : ''}`, priceTo);
+  const deals = items.filter((it) => matches(c, it.title)).map((it) => toDeal(c, it)).filter((d) => d.price >= 0);
   const added = mergeDeals(deals);
   // Liste complète (pas tronquée) : une annonce Vinted de cette carte absente des résultats est vendue ou retirée.
-  if (complete) {
+  if (items.length < PAGE_SIZE) {
     const seen = new Set(deals.map((d) => d.url));
     db.deals = db.deals.filter((d) => d.site !== 'Vinted' || d.cardKey !== (c.key || c.id) || seen.has(d.url));
   }
+  await sleep(3000 + Math.random() * 2000); // rythme humain entre deux recherches
   return added;
 }
 async function scanVinted() {
@@ -298,11 +313,11 @@ async function scanVinted() {
     Object.assign(st, { ok: true, error: null, backoff: 1, added });
     db.dealsScannedAt = st.lastRun;
   } catch (e) {
-    vintedCookie = null;
+    jar.clear();
     Object.assign(st, { ok: false, error: e.message, backoff: Math.min((st.backoff || 1) * 2, 12) }); // ralentit si bloqué
     console.warn('scan Vinted', e.message);
   }
-  const wait = SCAN_MINUTES * st.backoff * 6e4 * (0.8 + Math.random() * 0.4);
+  const wait = db.settings.scanMinutes * st.backoff * 6e4 * (0.8 + Math.random() * 0.4);
   st.nextRun = new Date(Date.now() + wait).toISOString();
   save();
   scanning = false;
@@ -420,7 +435,7 @@ async function handle(req, res) {
   if (req.method === 'PATCH' && p === '/api/settings') {
     const b = await readBody(req);
     for (const k of Object.keys(DEFAULT_SETTINGS)) if (k in b) {
-      const v = money(b[k]); if (v == null || v > 1000) return send(res, 400, { error: k + ' invalide' }); db.settings[k] = v;
+      const v = money(b[k]); if (v == null || v > 1000 || (k === 'scanMinutes' && v < 2)) return send(res, 400, { error: k + ' invalide' }); db.settings[k] = v;
     }
     save();
     return send(res, 200, db.settings);
@@ -511,4 +526,4 @@ if (require.main === module) {
   backup(); setInterval(backup, 36e5);
 }
 
-module.exports = { pickPrice, applyPrice, mergeDeals, matches, _db: () => db };
+module.exports = { pickPrice, applyPrice, mergeDeals, matches, parseCatalog, _db: () => db };

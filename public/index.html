@@ -145,7 +145,9 @@ summary{cursor:pointer;font-weight:600;min-height:48px;display:flex;align-items:
         <label>Port à l'achat (€)<input name="shipIn" type="number" step="0.01" min="0"></label>
         <label>Commission revente Cardmarket (%)<input name="sellFeePct" type="number" step="0.1" min="0"></label>
         <label>Port à la revente (€)<input name="shipOut" type="number" step="0.01" min="0"></label>
+        <label>Scan Vinted toutes les (min)<input name="scanMinutes" type="number" step="1" min="2"></label>
       </form>
+      <p class="mute" id="trafficEst"></p>
       <p class="mute msg" id="feesMsg" role="status"></p>
     </details>
     <details>
@@ -257,10 +259,10 @@ const move = (c) => c.price?.avg7 && c.price?.trend ? (c.price.trend - c.price.a
 const num = (c) => `${c.localId}${c.setTotal ? '/' + c.setTotal : ''}`;
 const label = (c) => `${c.name} ${num(c)}${c.variant === 'reverse' ? ' reverse' : ''}`;
 const fee = () => S.settings;
-const buyCost = (p) => p * (1 + fee().buyFeePct / 100) + fee().buyFeeFixed + fee().shipIn; // prix payé tout compris
+const buyCost = (p, f) => p + (f ?? p * fee().buyFeePct / 100 + fee().buyFeeFixed) + fee().shipIn; // prix payé tout compris (frais Vinted réels si connus)
 const resaleNet = (c) => { const r = ref(c); return r == null ? null : r * (1 - fee().sellFeePct / 100) - fee().shipOut; }; // encaissé à la revente
 const enrich = (d) => {
-  const c = d.cardKey && S.cards[d.cardKey], r = ref(c), cost = buyCost(d.price), net = c && r != null ? resaleNet(c) - cost : null;
+  const c = d.cardKey && S.cards[d.cardKey], r = ref(c), cost = buyCost(d.price, d.fee), net = c && r != null ? resaleNet(c) - cost : null;
   return { d, c, r, cost, net, roi: net != null ? net / cost : null, gap: r ? (d.price - r) / r : null, underMax: c?.maxBuy != null && d.price <= c.maxBuy };
 };
 const ago = (iso) => { const h = (Date.now() - Date.parse(iso)) / 36e5; return h < 1 / 60 ? 'à l\'instant' : h < 1 ? `il y a ${Math.round(h * 60)} min` : h < 24 ? `il y a ${Math.floor(h)} h` : `il y a ${Math.floor(h / 24)} j`; };
@@ -317,7 +319,10 @@ function render() {
     .map((k) => `<option value="${esc(k)}"${k === cur ? ' selected' : ''}>${esc(label(S.cards[k]))}</option>`).join('');
   const fe = $('#fees');
   for (const [k, v] of Object.entries(fee())) if (fe.elements[k] && document.activeElement !== fe.elements[k]) fe.elements[k].value = v;
-  $('#feeLine').textContent = `Marge nette = cote × (1 − ${fee().sellFeePct} % commission) − ${eur(fee().shipOut)} de port à la revente, moins le prix payé + ${fee().buyFeePct} % + ${eur(fee().buyFeeFixed)} de frais Vinted + ${eur(fee().shipIn)} de port.`;
+  $('#feeLine').textContent = `Marge nette = cote × (1 − ${fee().sellFeePct} % commission) − ${eur(fee().shipOut)} de port à la revente, moins le prix payé + frais Vinted (réels quand Vinted les affiche, sinon ${fee().buyFeePct} % + ${eur(fee().buyFeeFixed)}) + ${eur(fee().shipIn)} de port.`;
+  const T = S.traffic && S.traffic.month === today().slice(0, 7) ? S.traffic : null, favs = Object.values(S.cards).filter((c) => c.fav).length;
+  const per = T && T.searches ? T.bytes / T.searches : 550e3; // ~550 Ko par recherche mesurés sur vinted.fr
+  $('#trafficEst').textContent = `Estimation : ${favs} carte(s) surveillée(s) × une recherche toutes les ${fee().scanMinutes} min ≈ ${(per * favs * 43200 / fee().scanMinutes / 1e9).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Go de proxy par mois (${T && T.searches ? 'moyenne mesurée : ' + Math.round(per / 1e3) + ' Ko par recherche' : 'environ 550 Ko par recherche'}).`;
   renderDeals(deals);
   renderTrades();
   notify(deals);

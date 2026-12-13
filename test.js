@@ -18,6 +18,7 @@ assert.ok(matches({ name: 'Rayquaza ☆', localId: '107' }, 'Rayquaza gold star 
 assert.ok(matches({ name: 'Pikachu', localId: '025' }, 'pikachu 25/165'), 'zéros en tête ignorés');
 assert.ok(matches({ ...dra, nameEn: 'Charizard VMAX' }, 'Charizard VMAX 136/189 Darkness Ablaze'), 'titre en anglais');
 assert.ok(!matches(dra, 'Dracaufeu VMAX 136/189 PSA 10'), 'carte gradée exclue');
+assert.ok(!matches(dra, 'Carte Pokémon Dracaufeu VMAX - 136/189 - Nova 9,5') && !matches(dra, 'Dracaufeu VMAX 136/189 SFG 9'), 'gradations françaises exclues');
 
 const cm = { trend: 10, avg30: 8, avg7: 9, low: 5, 'trend-holo': 40, 'avg30-holo': 35 };
 assert.strictEqual(pickPrice(cm).ref, 8, 'normale = moyenne 30 j');
@@ -33,16 +34,17 @@ const card = (lang) => ({ id: 'swsh3-136', localId: '136', name: lang === 'fr' ?
 const mock = http.createServer((req, res) => {
   res.setHeader('Content-Type', 'application/json');
   if (req.url.startsWith('/fr/cards?name=')) return res.end(JSON.stringify([{ id: 'swsh3-136', localId: '136', name: 'Dracaufeu VMAX' }]));
-  if (req.url === '/') { res.setHeader('Set-Cookie', ['anon_id=1; Path=/', 'access_token_web=abc; Path=/; HttpOnly']); return res.end('<html>'); }
-  if (req.url.startsWith('/api/v2/catalog/items')) {
-    if (!/access_token_web=abc/.test(req.headers.cookie || '')) { res.statusCode = 401; return res.end('{}'); }
-    if (/Charizard/.test(decodeURIComponent(req.url))) return res.end(JSON.stringify({ items: [
-      { id: 21, title: 'Charizard VMAX reverse 136/189', price: '80', url: 'https://www.vinted.fr/items/21' } ] }));
-    if (global.sold11) return res.end(JSON.stringify({ items: [] }));
-    return res.end(JSON.stringify({ items: [
-      { id: 11, title: 'Dracaufeu VMAX reverse 136/189', price: { amount: '99.0', currency_code: 'EUR' }, url: 'https://www.vinted.fr/items/11-x', photo: { url: 'https://images1.vinted.net/a.jpg' } },
-      { id: 12, title: 'Lot Dracaufeu VMAX reverse', price: '20.0', url: 'https://www.vinted.fr/items/12' },
-      { id: 13, title: 'Dracaufeu VMAX 136/189', price: '50', url: 'https://www.vinted.fr/items/13' } ] }));
+  if (req.url.startsWith('/catalog?')) { // page de recherche Vinted (flux RSC avec des objets productItem)
+    global.vintedCalls = (global.vintedCalls || 0) + 1;
+    if (global.vintedCalls > 1) global.cookieBack = /datadome=dd1/.test(req.headers.cookie || '');
+    res.setHeader('Set-Cookie', ['datadome=dd1; Path=/']);
+    const items = [
+      ...(global.sold11 ? [] : [{ id: 11, title: 'Dracaufeu VMAX reverse 136/189', price: { amount: '99.0', currencyCode: 'EUR' }, serviceFee: { amount: '5.65' }, url: '/items/11-x', thumbnailUrl: 'https://images1.vinted.net/a.jpg' }]),
+      { id: 12, title: 'Lot Dracaufeu VMAX reverse', price: { amount: '20.0' }, url: '/items/12' },
+      { id: 13, title: 'Dracaufeu VMAX 136/189', price: { amount: '50' }, url: '/items/13' },
+      { id: 21, title: 'Charizard VMAX reverse 136/189', price: { amount: '80' }, url: '/items/21' } ];
+    res.setHeader('Content-Type', 'text/x-component');
+    return res.end(items.map((it, i) => `${i}:["$","div",null,{"productItem":${JSON.stringify(it)}}]`).join('\n'));
   }
   if (req.url === '/fr/cards/swsh3-136') return res.end(JSON.stringify(card('fr')));
   if (req.url === '/en/cards/swsh3-136') return res.end(JSON.stringify(card('en')));
@@ -87,13 +89,14 @@ const mock = http.createServer((req, res) => {
     [s] = await call('/api/scan', {}); assert.strictEqual(s, 202);
     await new Promise((r) => setTimeout(r, 11000));
     [s, b] = await call('/api/state');
-    assert.ok(b.scan.ok, 'scan OK : ' + b.scan.error);
+    assert.ok(b.scan.ok, 'scan OK : ' + b.scan.error); assert.strictEqual(b.traffic.searches, 1, 'une seule recherche par carte');
     const v11 = b.deals.find((d) => d.url === 'https://www.vinted.fr/items/11-x');
-    assert.ok(v11 && v11.price === 99 && v11.cardKey === 'swsh3-136@reverse' && v11.image, 'annonce Vinted reconnue');
+    assert.ok(v11 && v11.price === 99 && v11.fee === 5.65 && v11.cardKey === 'swsh3-136@reverse' && v11.image, 'annonce Vinted reconnue, frais réels lus');
     assert.ok(!b.deals.some((d) => /items\/1[23]$/.test(d.url)), 'lot et version normale écartés');
     assert.ok(b.deals.some((d) => d.url === 'https://www.vinted.fr/items/21'), 'annonce trouvée via le nom anglais');
     global.sold11 = true;
-    await call('/api/scan', {}); await new Promise((r) => setTimeout(r, 11000));
+    await call('/api/scan', {}); await new Promise((r) => setTimeout(r, 6500));
+    assert.ok(global.cookieBack, 'cookies Vinted renvoyés à la recherche suivante');
     [s, b] = await call('/api/state');
     assert.ok(!b.deals.some((d) => d.url === 'https://www.vinted.fr/items/11-x'), 'annonce vendue retirée au scan suivant');
 
@@ -106,7 +109,8 @@ const mock = http.createServer((req, res) => {
     [s, b] = await call('/api/cards/swsh3-136', { refPerso: '' }, 'PATCH'); assert.strictEqual(b.refPerso, null, 'cote perso effaçable');
 
     // réglages des frais
-    [s, b] = await call('/api/settings', { shipIn: '4.5' }, 'PATCH'); assert.strictEqual(b.shipIn, 4.5); assert.strictEqual(b.buyFeePct, 5);
+    [s, b] = await call('/api/settings', { shipIn: '4.5', scanMinutes: 20 }, 'PATCH'); assert.strictEqual(b.shipIn, 4.5); assert.strictEqual(b.scanMinutes, 20); assert.strictEqual(b.buyFeePct, 5);
+    [s] = await call('/api/settings', { scanMinutes: 1 }, 'PATCH'); assert.strictEqual(s, 400, 'intervalle minimum 2 min');
     [s] = await call('/api/settings', { shipIn: '' }, 'PATCH'); assert.strictEqual(s, 400);
 
     // achats / ventes

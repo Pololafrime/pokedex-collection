@@ -11,18 +11,33 @@ const PW_FILE = path.join(__dirname, '.password');
 const PASSWORD = process.env.APP_PASSWORD || (fs.existsSync(PW_FILE) ? fs.readFileSync(PW_FILE, 'utf8').trim() : '');
 const API = process.env.TCGDEX_API || 'https://api.tcgdex.net/v2';
 const DATA = process.env.DATA_FILE || path.join(__dirname, 'data.json');
+const BACKUPS = path.join(path.dirname(DATA), 'backups');
 const REFRESH_HOURS = Math.min(+process.env.REFRESH_HOURS || 12, 500); // setInterval déborde au-delà de ~596 h
 const DEAL_TTL_DAYS = +process.env.DEAL_TTL_DAYS || 3; // annonce absente des scans depuis N jours = vendue/retirée
 
+// Frais par défaut (modifiables dans la page) : Vinted 5 % + 0,70 € côté acheteur, Cardmarket 5 % côté vendeur.
+const DEFAULT_SETTINGS = { buyFeePct: 5, buyFeeFixed: 0.7, shipIn: 3, sellFeePct: 5, shipOut: 2 };
+
 // ---------- stockage ----------
-let db = { cards: {}, deals: [], hidden: [], lastRefresh: null };
+let db = { cards: {}, deals: [], hidden: [], trades: [], settings: { ...DEFAULT_SETTINGS }, lastRefresh: null };
 try { db = { ...db, ...JSON.parse(fs.readFileSync(DATA, 'utf8')) }; } catch (e) {
   if (e.code !== 'ENOENT') { console.error('data.json illisible, arrêt pour ne rien écraser :', e.message); process.exit(1); }
 }
+db.settings = { ...DEFAULT_SETTINGS, ...db.settings };
+db.trades ||= [];
 function save() {
   const tmp = DATA + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(db, null, 1));
   fs.renameSync(tmp, DATA); // écriture atomique : pas de fichier à moitié écrit en cas de crash
+}
+// Une copie par jour dans backups/, 30 jours gardés.
+function backup() {
+  if (!fs.existsSync(DATA)) return;
+  fs.mkdirSync(BACKUPS, { recursive: true });
+  const f = path.join(BACKUPS, `data-${new Date().toLocaleDateString('sv')}.json`);
+  if (!fs.existsSync(f)) fs.copyFileSync(DATA, f);
+  for (const old of fs.readdirSync(BACKUPS).filter((n) => /^data-\d{4}-\d\d-\d\d\.json$/.test(n)).sort().slice(0, -30))
+    fs.unlinkSync(path.join(BACKUPS, old));
 }
 
 // ---------- prix ----------
@@ -42,10 +57,11 @@ function pickPrice(cm, variant = 'normal', variants = null) {
   const g = (k) => cm[k + s] ?? null;
   const ref = g('avg30') ?? g('trend') ?? g('avg');
   if (ref == null) return null;
-  return { ref, trend: g('trend'), avg30: g('avg30'), avg7: g('avg7'), low: g('low'), updated: cm.updated || null };
+  return { ref, trend: g('trend'), avg30: g('avg30'), avg7: g('avg7'), avg1: g('avg1'), low: g('low'), updated: cm.updated || null };
 }
 
-// Les cartes FR partagent l'id (et le produit Cardmarket) des EN : repli sur /en si le FR n'a pas de prix ou d'image.
+// Les cartes FR partagent l'id (et le produit Cardmarket) des EN : la fiche EN donne le nom anglais
+// (pour trouver les annonces « Charizard ») et sert de repli pour le prix et l'image.
 const enCache = new Map(); // shortcut: cache en mémoire, vidé au redémarrage — suffisant pour une collection perso
 async function enCard(id) {
   if (!enCache.has(id)) enCache.set(id, tcg('/en/cards/' + encodeURIComponent(id)).catch(() => null));
@@ -53,9 +69,9 @@ async function enCard(id) {
 }
 async function fetchCard(id) {
   const fr = await tcg('/fr/cards/' + encodeURIComponent(id));
-  const en = !fr.pricing?.cardmarket || !fr.image ? await enCard(id) : null;
+  const en = await enCard(id);
   return {
-    id: fr.id, name: fr.name, localId: fr.localId, rarity: fr.rarity || '',
+    id: fr.id, name: fr.name, nameEn: en?.name || null, localId: fr.localId, rarity: fr.rarity || '',
     image: fr.image || en?.image || null, setName: fr.set?.name || '', setTotal: fr.set?.cardCount?.official || null,
     variants: fr.variants || en?.variants || null, cm: fr.pricing?.cardmarket || en?.pricing?.cardmarket || null,
   };
@@ -67,8 +83,9 @@ function applyPrice(card, price) {
   const day = new Date().toLocaleDateString('sv'); // AAAA-MM-JJ local
   card.history = (card.history || []).filter((h) => h[0] !== day);
   card.history.push([day, price.ref]);
-  card.history = card.history.slice(-180);
+  card.history = card.history.slice(-365);
 }
+const cote = (c) => c?.refPerso ?? c?.price?.ref ?? null;
 
 let refreshing = false;
 async function refreshAll() {
@@ -79,7 +96,7 @@ async function refreshAll() {
       try {
         const f = await fetchCard(card.id);
         applyPrice(card, pickPrice(f.cm, card.variant, f.variants));
-        card.image = f.image || card.image; card.variants = f.variants || card.variants;
+        card.image = f.image || card.image; card.variants = f.variants || card.variants; card.nameEn = f.nameEn || card.nameEn;
       } catch (e) { console.warn('prix', card.key || card.id, e.message); }
       await new Promise((r) => setTimeout(r, 300)); // reste poli avec l'API gratuite
     }
@@ -112,6 +129,7 @@ function mergeDeals(list, now = Date.now()) {
 // ---------- scan Vinted automatique (API interne du site, comme son propre front) ----------
 const VINTED = process.env.VINTED_URL || 'https://www.vinted.fr';
 const SCAN_MINUTES = Math.max(+process.env.SCAN_MINUTES || 5, 2);
+const PER_PAGE = 96;
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const H = { 'User-Agent': UA, 'Accept-Language': 'fr-FR,fr;q=0.9' };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -125,7 +143,7 @@ async function vintedSession() {
 }
 async function vintedSearch(text, priceTo) {
   if (!vintedCookie) await vintedSession();
-  const qs = new URLSearchParams({ search_text: text, order: 'newest_first', per_page: '96', ...(priceTo ? { price_to: String(priceTo), currency: 'EUR' } : {}) });
+  const qs = new URLSearchParams({ search_text: text, order: 'newest_first', per_page: String(PER_PAGE), ...(priceTo ? { price_to: String(priceTo), currency: 'EUR' } : {}) });
   for (let i = 0; i < 2; i++) {
     const r = await fetch(`${VINTED}/api/v2/catalog/items?${qs}`, { headers: { ...H, Accept: 'application/json', Cookie: vintedCookie } });
     if (r.status === 401 && i === 0) { await vintedSession(); continue; } // session expirée
@@ -136,26 +154,48 @@ async function vintedSearch(text, priceTo) {
 }
 
 const norm = (s) => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-const NOISE = /\b(lots?|booster|display|etb|coffret|proxy|fake|custom|classeur|pochette|sleeves?|jumbo|figurine|peluche|replique|reproduction)\b/;
-// Une annonce correspond à la carte si : tous les mots du nom, pas de bruit, pas un autre numéro, bonne variante.
+// Bruit : lots, produits scellés, faux, et cartes gradées (leur prix n'a rien à voir avec la cote d'une carte brute).
+const NOISE = /\b(lots?|booster|display|etb|coffret|proxy|fake|custom|classeur|pochette|sleeves?|jumbo|figurine|peluche|replique|reproduction|psa|pca|cgc|bgs|gradee?s?|graded|slab)\b/;
+const nameWords = (name) => norm(name || '').replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length > 2);
+// Une annonce correspond si : tous les mots du nom FR ou EN, pas de bruit, pas un autre numéro, bonne variante.
 function matches(card, title) {
   const t = norm(title);
   if (NOISE.test(t)) return false;
-  const words = norm(card.name).replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length > 2);
-  if (!words.length || !words.every((w) => t.includes(w))) return false;
+  const okName = [card.name, card.nameEn].some((n) => { const w = nameWords(n); return w.length && w.every((x) => t.includes(x)); });
+  if (!okName) return false;
   const n = parseInt(card.localId, 10), nums = [...t.matchAll(/(\d{1,3})\s*\/\s*\d{1,3}/g)].map((m) => +m[1]);
   if (!isNaN(n) && nums.length && !nums.includes(n)) return false;
   return (card.variant === 'reverse') === /\breverse\b/.test(t);
 }
 function toDeal(card, it) {
   const price = typeof it.price === 'object' ? +it.price?.amount : +it.price;
-  const ref = card.price?.ref;
+  const ref = cote(card);
   return { title: String(it.title || '').slice(0, 200), price, site: 'Vinted', cardKey: card.key || card.id,
     url: httpsUrl(it.url) || `${VINTED}/items/${encodeURIComponent(it.id)}`, image: httpsUrl(it.photo?.url),
-    location: '', note: ref && price < ref * 0.2 ? 'prix suspect (contrefaçon ou autre carte ?)' : '' };
+    location: '', suspect: !!(ref && price < ref * 0.2), note: '' };
 }
 
 let scanTimer = null, scanning = false;
+async function scanCard(c) {
+  const q = (n) => `pokemon ${n.replace(/[☆★]/g, '')}${c.variant === 'reverse' ? ' reverse' : ''}`;
+  const names = [...new Set([c.name, c.nameEn].filter(Boolean))];
+  const ref = cote(c), priceTo = Math.ceil(Math.max(ref ? ref * 1.5 : 0, c.maxBuy || 0)) || null;
+  let all = [], complete = true;
+  for (const n of names) {
+    const items = await vintedSearch(q(n), priceTo);
+    if (items.length >= PER_PAGE) complete = false;
+    all = all.concat(items);
+    await sleep(3000 + Math.random() * 2000); // rythme humain entre deux recherches
+  }
+  const deals = [...new Map(all.filter((it) => matches(c, it.title)).map((it) => [String(it.id), toDeal(c, it)])).values()].filter((d) => d.price >= 0);
+  const added = mergeDeals(deals);
+  // Liste complète (pas tronquée) : une annonce Vinted de cette carte absente des résultats est vendue ou retirée.
+  if (complete) {
+    const seen = new Set(deals.map((d) => d.url));
+    db.deals = db.deals.filter((d) => d.site !== 'Vinted' || d.cardKey !== (c.key || c.id) || seen.has(d.url));
+  }
+  return added;
+}
 async function scanVinted() {
   if (scanning) return;
   scanning = true; clearTimeout(scanTimer);
@@ -163,12 +203,7 @@ async function scanVinted() {
   const st = db.scan = { ...(db.scan || {}), lastRun: new Date().toISOString(), favs: favs.length };
   let added = 0;
   try {
-    for (const c of favs) {
-      const q = `pokemon ${c.name.replace(/[☆★]/g, '')}${c.variant === 'reverse' ? ' reverse' : ''}`;
-      const items = await vintedSearch(q, c.price?.ref ? Math.ceil(c.price.ref * 1.5) : null);
-      added += mergeDeals(items.filter((it) => matches(c, it.title)).map((it) => toDeal(c, it)).filter((d) => d.price >= 0));
-      await sleep(3000 + Math.random() * 2000); // rythme humain entre deux recherches
-    }
+    for (const c of favs) added += await scanCard(c);
     Object.assign(st, { ok: true, error: null, backoff: 1, added });
     db.dealsScannedAt = st.lastRun;
   } catch (e) {
@@ -202,12 +237,14 @@ const authOk = (req) => {
   return crypto.timingSafeEqual(a, b);
 };
 const num = (v) => (v === '' || v == null ? null : Number.isFinite(+v) ? +v : undefined);
+const money = (v) => { const n = num(v); return n === undefined || (n != null && (n < 0 || n > 1e7)) ? undefined : n; };
 const git = (args) => new Promise((ok, ko) => require('child_process').execFile('git', args, { cwd: __dirname, timeout: 60000 },
   (err, stdout, stderr) => err ? ko(new Error((stderr || err.message).trim().slice(0, 500))) : ok(stdout.trim())));
-const keyOf =(id, variant) => variant === 'reverse' ? id + '@reverse' : id;
+const keyOf = (id, variant) => variant === 'reverse' ? id + '@reverse' : id;
+const who = (req) => req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+const str = (v, n) => String(v ?? '').slice(0, n);
 
 const INDEX = path.join(__dirname, 'public', 'index.html');
-
 // Icônes servies sans mot de passe : l'iPhone et Android les récupèrent sans identifiants pour les raccourcis.
 const STATIC = { '/icon.svg': 'image/svg+xml', '/icon-180.png': 'image/png', '/icon-192.png': 'image/png', '/icon-512.png': 'image/png',
   '/manifest.webmanifest': 'application/manifest+json', '/favicon.ico': 'image/png', '/apple-touch-icon.png': 'image/png' };
@@ -232,11 +269,11 @@ async function handle(req, res) {
   if (req.method === 'GET' && p === '/api/state')
     return send(res, 200, { ...db, refreshing, scanning });
 
-  // Liste à scanner (favoris) : utilisée par le scan planifié de Claude.
+  // Liste surveillée (favoris), aussi utilisable par un scan externe.
   if (req.method === 'GET' && p === '/api/watchlist')
     return send(res, 200, Object.values(db.cards).filter((c) => c.fav).map((c) => ({
-      cardKey: c.key || c.id, name: c.name, number: c.localId + (c.setTotal ? '/' + c.setTotal : ''), set: c.setName,
-      variant: c.variant || 'normal', ref: c.price?.ref ?? null,
+      cardKey: c.key || c.id, name: c.name, nameEn: c.nameEn || null, number: c.localId + (c.setTotal ? '/' + c.setTotal : ''), set: c.setName,
+      variant: c.variant || 'normal', ref: cote(c), maxBuy: c.maxBuy ?? null,
       query: `pokemon ${c.name} ${c.localId}${c.setTotal ? '/' + c.setTotal : ''}${c.variant === 'reverse' ? ' reverse' : ''}`,
     })));
 
@@ -251,14 +288,17 @@ async function handle(req, res) {
     return send(res, 200, out);
   }
 
+  // Ajout : à la collection (qté +1) ou seulement en surveillance (watch: qté 0, favori).
   if (req.method === 'POST' && p === '/api/cards') {
-    const { id, variant = 'normal' } = await readBody(req);
+    const { id, variant = 'normal', watch = false } = await readBody(req);
     if (typeof id !== 'string' || !/^[\w.\-]+$/.test(id)) return send(res, 400, { error: 'id invalide' });
     if (!['normal', 'reverse'].includes(variant)) return send(res, 400, { error: 'variante invalide' });
     const key = keyOf(id, variant);
-    if (db.cards[key]) { db.cards[key].qty++; save(); return send(res, 200, db.cards[key]); }
+    const ex = db.cards[key];
+    if (ex) { if (watch) ex.fav = true; else ex.qty++; save(); return send(res, 200, ex); }
     const { cm, ...f } = await fetchCard(id);
-    const card = { ...f, key, variant, price: null, qty: 1, fav: false, paid: null, condition: 'NM', added: new Date().toISOString() };
+    const card = { ...f, key, variant, price: null, qty: watch ? 0 : 1, fav: !!watch, paid: null, refPerso: null, maxBuy: null,
+      condition: 'NM', added: new Date().toISOString() };
     applyPrice(card, pickPrice(cm, variant, f.variants));
     db.cards[key] = card; save();
     return send(res, 200, card);
@@ -270,15 +310,58 @@ async function handle(req, res) {
     if (!card) return send(res, 404, { error: 'carte inconnue' });
     const b = await readBody(req);
     if ('fav' in b) card.fav = !!b.fav;
-    if ('qty' in b) { const q = Math.round(num(b.qty)); if (!(q >= 1 && q <= 999)) return send(res, 400, { error: 'quantité invalide' }); card.qty = q; }
-    if ('paid' in b) { const v = num(b.paid); if (v === undefined || v < 0) return send(res, 400, { error: 'prix payé invalide' }); card.paid = v; }
+    if ('qty' in b) { const q = Math.round(num(b.qty)); if (!(q >= 0 && q <= 999)) return send(res, 400, { error: 'quantité invalide' }); card.qty = q; }
+    for (const k of ['paid', 'refPerso', 'maxBuy']) if (k in b) {
+      const v = money(b[k]); if (v === undefined) return send(res, 400, { error: k + ' invalide' }); card[k] = v;
+    }
     if ('condition' in b) { if (!['M', 'NM', 'EX', 'GD', 'LP', 'PL', 'PO'].includes(b.condition)) return send(res, 400, { error: 'état invalide' }); card.condition = b.condition; }
     save();
     return send(res, 200, card);
   }
-  if (m && req.method === 'DELETE') { delete db.cards[m[1]]; save(); return send(res, 200, { ok: true }); }
+  if (m && req.method === 'DELETE') {
+    console.log('suppression carte', m[1], 'par', who(req)); // trace dans journalctl : l'appli est ouverte à tous
+    delete db.cards[m[1]]; save(); return send(res, 200, { ok: true });
+  }
 
   if (req.method === 'POST' && p === '/api/refresh') { refreshAll(); return send(res, 202, { started: true }); }
+
+  // Réglages des frais pour la marge nette.
+  if (req.method === 'PATCH' && p === '/api/settings') {
+    const b = await readBody(req);
+    for (const k of Object.keys(DEFAULT_SETTINGS)) if (k in b) {
+      const v = money(b[k]); if (v == null || v > 1000) return send(res, 400, { error: k + ' invalide' }); db.settings[k] = v;
+    }
+    save();
+    return send(res, 200, db.settings);
+  }
+
+  // Achats / ventes : suivi du bénéfice réel.
+  if (req.method === 'POST' && p === '/api/trades') {
+    const b = await readBody(req);
+    const buyPrice = money(b.buyPrice);
+    if (!(buyPrice >= 0) || !str(b.label, 1)) return send(res, 400, { error: 'libellé et prix d\'achat obligatoires' });
+    const t = { id: crypto.randomUUID(), label: str(b.label, 200), cardKey: db.cards[b.cardKey] ? b.cardKey : null, buyPrice,
+      buyDate: str(b.buyDate || new Date().toLocaleDateString('sv'), 10), url: httpsUrl(b.url), sellPrice: null, sellFees: null, sellDate: null, note: str(b.note, 300) };
+    db.trades.unshift(t); save();
+    return send(res, 200, t);
+  }
+  const tm = p.match(/^\/api\/trades\/([\w-]+)$/);
+  if (tm && req.method === 'PATCH') {
+    const t = db.trades.find((x) => x.id === tm[1]);
+    if (!t) return send(res, 404, { error: 'transaction inconnue' });
+    const b = await readBody(req);
+    for (const k of ['buyPrice', 'sellPrice', 'sellFees']) if (k in b) {
+      const v = money(b[k]); if (v === undefined) return send(res, 400, { error: k + ' invalide' }); t[k] = v;
+    }
+    for (const k of ['buyDate', 'sellDate']) if (k in b) t[k] = b[k] ? str(b[k], 10) : null;
+    for (const k of ['label', 'note']) if (k in b) t[k] = str(b[k], k === 'label' ? 200 : 300);
+    save();
+    return send(res, 200, t);
+  }
+  if (tm && req.method === 'DELETE') {
+    console.log('suppression transaction', tm[1], 'par', who(req));
+    db.trades = db.trades.filter((x) => x.id !== tm[1]); save(); return send(res, 200, { ok: true });
+  }
 
   // Mise à jour : git pull du dépôt cloné, puis arrêt — systemd (Restart=always) relance la nouvelle version.
   if (req.method === 'GET' && p === '/api/version')
@@ -292,7 +375,7 @@ async function handle(req, res) {
     return;
   }
 
-  // Résultats de scan Leboncoin/Vinted : fusionnés avec les annonces déjà connues (par URL).
+  // Résultats de scan externes (Leboncoin à la main, etc.) : fusionnés avec les annonces déjà connues (par URL).
   if (req.method === 'POST' && p === '/api/deals') {
     const b = await readBody(req);
     if (!Array.isArray(b.deals)) return send(res, 400, { error: 'deals doit être une liste' });
@@ -301,10 +384,9 @@ async function handle(req, res) {
       const price = num(d.price), u = httpsUrl(d.url);
       if (typeof d.title !== 'string' || !(price >= 0) || !u)
         return send(res, 400, { error: 'annonce invalide : ' + JSON.stringify(d).slice(0, 120) });
-      const cardKey = d.cardKey ?? d.cardId;
-      clean.push({ title: d.title.slice(0, 200), price, url: u, site: String(d.site || '').slice(0, 30),
-        cardKey: typeof cardKey === 'string' && db.cards[cardKey] ? cardKey : null,
-        image: httpsUrl(d.image), location: String(d.location || '').slice(0, 80), note: String(d.note || '').slice(0, 300) });
+      const cardKey = d.cardKey ?? d.cardId, c = typeof cardKey === 'string' ? db.cards[cardKey] : null;
+      clean.push({ title: d.title.slice(0, 200), price, url: u, site: str(d.site, 30), cardKey: c ? cardKey : null,
+        image: httpsUrl(d.image), location: str(d.location, 80), note: str(d.note, 300), suspect: !!(cote(c) && price < cote(c) * 0.2) });
     }
     const added = mergeDeals(clean);
     db.dealsScannedAt = new Date().toISOString();
@@ -330,11 +412,12 @@ if (require.main === module) {
   if (!PASSWORD) console.warn('Aucun mot de passe : appli accessible à tous (APP_PASSWORD ou .password pour en remettre un).');
   http.createServer((req, res) => handle(req, res).catch((e) => { console.error(e); send(res, 502, { error: e.message }); }))
     .listen(PORT, HOST, () => console.log(`Collection Pokémon sur http://${HOST}:${PORT}`));
-  const stale = Object.values(db.cards).some((c) => c.price && c.price.ref == null); // données d'avant la v2 des prix
+  const stale = Object.values(db.cards).some((c) => (c.price && c.price.ref == null) || c.nameEn === undefined); // données d'une version précédente
   const due = stale || !db.lastRefresh || Date.now() - Date.parse(db.lastRefresh) > REFRESH_HOURS * 36e5;
   if (due) setTimeout(refreshAll, 5000);
   setInterval(refreshAll, REFRESH_HOURS * 36e5);
   if (process.env.SCAN !== 'off') scanTimer = setTimeout(scanVinted, 15000);
+  backup(); setInterval(backup, 36e5);
 }
 
 module.exports = { pickPrice, applyPrice, mergeDeals, matches, _db: () => db };

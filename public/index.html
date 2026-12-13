@@ -21,6 +21,7 @@ h1,h2,h3,.big,.num{font-family:Rubik,Inter,sans-serif;line-height:1.05;margin:0}
 button,input,select{font:inherit;font-size:16px;color:inherit}
 button{cursor:pointer;border:0;border-radius:10px;min-height:44px;padding:0 16px;background:var(--ink);color:var(--bg);font-weight:600}
 button.ghost{background:transparent;color:var(--ink);border:1.5px solid var(--line)}
+button.sm{min-height:34px;padding:0 10px;font-size:14px}
 input,select{min-height:44px;border:1.5px solid var(--line);border-radius:10px;padding:0 12px;background:var(--card)}
 :focus-visible{outline:3px solid var(--red);outline-offset:2px}
 a{color:inherit}
@@ -44,6 +45,7 @@ nav{display:flex;gap:4px;overflow-x:auto}
 nav button{background:transparent;color:#141726;border-radius:12px 12px 0 0;padding:0 18px;flex:none}
 nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
 header button.refresh{background:#141726;color:var(--y)}
+nav .dot{display:inline-block;min-width:20px;border-radius:10px;background:var(--red);color:#fff;font-size:12px;padding:0 6px;margin-inline-start:6px}
 </style>
 <header>
   <div class="wrap">
@@ -52,16 +54,17 @@ header button.refresh{background:#141726;color:var(--y)}
       <div class="bar" style="margin:0"><button class="refresh" id="refresh">Actualiser les prix</button><button class="ghost" id="update" style="border-color:#141726;color:#141726">Mettre à jour l'appli</button></div>
     </div>
     <div class="stats">
-      <div class="stat"><small>Valeur totale</small><div class="big" id="sTotal">–</div></div>
-      <div class="stat"><small>Cartes</small><div class="big" id="sCount">–</div></div>
-      <div class="stat"><small>Plus-value vs prix payé</small><div class="big" id="sGain">–</div></div>
-      <div class="stat"><small>Annonces sous la cote</small><div class="big" id="sDeals">–</div></div>
+      <div class="stat"><small>Valeur de la collection</small><div class="big" id="sTotal">–</div></div>
+      <div class="stat"><small>Bénéfice réalisé</small><div class="big" id="sProfit">–</div></div>
+      <div class="stat"><small>Stock à revendre (valeur nette)</small><div class="big" id="sStock">–</div></div>
+      <div class="stat"><small>Annonces rentables</small><div class="big" id="sDeals">–</div></div>
     </div>
     <nav role="tablist">
-      <button role="tab" data-v="collection" aria-selected="true">Collection</button>
-      <button role="tab" data-v="favoris">Favoris</button>
-      <button role="tab" data-v="annonces">Annonces</button>
-      <button role="tab" data-v="ajouter">+ Ajouter des cartes</button>
+      <button role="tab" data-v="annonces" aria-selected="true">Bonnes affaires<span class="dot hidden" id="newDot"></span></button>
+      <button role="tab" data-v="surveillance">Surveillance</button>
+      <button role="tab" data-v="ventes">Achats / ventes</button>
+      <button role="tab" data-v="collection">Collection</button>
+      <button role="tab" data-v="ajouter">+ Ajouter</button>
     </nav>
   </div>
 </header>
@@ -77,17 +80,111 @@ main{padding:24px 0 64px}
 .c .meta{color:var(--mute);font-size:13px}
 .c .price{display:flex;justify-content:space-between;align-items:baseline;gap:6px}
 .c .price b{font-family:Rubik,Inter,sans-serif;font-size:22px}
-.tag{display:inline-block;font-size:12px;font-weight:700;border-radius:6px;padding:1px 6px;background:linear-gradient(90deg,#8fd3ff,#e7a6ff,#ffe27a);color:#141726}
+.tag{display:inline-block;font-size:12px;font-weight:700;border-radius:6px;padding:1px 6px;background:linear-gradient(90deg,#8fd3ff,#e7a6ff,#ffe27a);color:#141726;vertical-align:2px}
+.tag.p{background:var(--ink);color:var(--bg)}
 .fav{position:absolute;top:16px;right:16px;width:44px;height:44px;min-height:0;padding:0;border-radius:50%;background:rgba(20,23,38,.75);color:#fff;font-size:22px;line-height:1}
 .fav[aria-pressed=true]{background:var(--red)}
 .links{display:flex;gap:6px;flex-wrap:wrap}
 .links a{font-size:13px;font-weight:600;text-decoration:none;border:1.5px solid var(--line);border-radius:8px;padding:6px 8px;min-height:32px}
-.empty{padding:48px 16px;text-align:center;color:var(--mute);border:2px dashed var(--line);border-radius:16px}
+.empty{padding:40px 16px;text-align:center;color:var(--mute);border:2px dashed var(--line);border-radius:16px}
 .two{display:flex;gap:6px}.two button{flex:1;padding:0 8px}
+.msg{min-height:1.5em}
 </style>
 <main class="wrap">
 
-  <section id="v-collection" data-view>
+<style>
+.top3{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:16px;margin:16px 0 32px}
+.hero{background:#141726;color:#fff;border-radius:18px;padding:14px;display:grid;grid-template-columns:96px minmax(0,1fr);gap:14px;text-decoration:none}
+.hero img,.row img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:12px;background:#2a2f4a}
+.hero .pct{font-family:Rubik,Inter,sans-serif;font-size:36px;font-weight:800;color:#3ddc84}
+.hero .t{font-weight:600;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.hero small{color:#b9bfdc;display:block}
+.rows{display:grid;gap:10px}
+.row{display:grid;grid-template-columns:64px minmax(0,1fr) auto;gap:14px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 14px}
+.row .t{font-weight:600}
+.row .m{color:var(--mute);font-size:14px}
+.row .r{text-align:end;display:grid;gap:4px;justify-items:end}
+.row .r .num{font-size:22px}
+.gap{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:700;flex-wrap:wrap}
+.gap i{display:block;height:8px;border-radius:4px;background:currentColor;min-width:4px}
+.new{font-size:11px;font-weight:800;background:var(--red);color:#fff;border-radius:5px;padding:1px 6px;margin-inline-end:6px;vertical-align:2px}
+.warn{font-size:11px;font-weight:800;background:#ffb300;color:#141726;border-radius:5px;padding:1px 6px;margin-inline-end:6px;vertical-align:2px}
+.okmax{font-size:11px;font-weight:800;background:var(--up);color:#fff;border-radius:5px;padding:1px 6px;margin-inline-end:6px;vertical-align:2px}
+@media(max-width:560px){.row{grid-template-columns:52px minmax(0,1fr)}.row .r{grid-column:1/-1;grid-auto-flow:column;justify-content:space-between;align-items:center}}
+textarea{width:100%;min-height:120px;font:14px/1.4 ui-monospace,monospace;border:1.5px solid var(--line);border-radius:10px;padding:10px;background:var(--card);color:var(--ink)}
+details{margin-top:24px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:0 16px}
+details[open]{padding-bottom:16px}
+summary{cursor:pointer;font-weight:600;min-height:48px;display:flex;align-items:center}
+.form{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:14px 0}
+.form label{display:grid;gap:4px;font-size:14px;color:var(--mute)}
+</style>
+  <section id="v-annonces" data-view>
+    <div class="bar" style="justify-content:space-between">
+      <h2 style="font-size:32px">Meilleures marges</h2>
+      <span class="bar" style="margin:0"><span id="scanInfo" class="mute"></span><button class="ghost" id="scanNow">Scanner maintenant</button></span>
+    </div>
+    <p class="mute" style="margin:-8px 0 0" id="feeLine"></p>
+    <div class="top3" id="top3"></div>
+
+    <div class="bar">
+      <select id="fSite" aria-label="Site"><option value="">Tous les sites</option><option>Vinted</option><option>Leboncoin</option></select>
+      <select id="fCard" aria-label="Carte"><option value="">Toutes les cartes</option></select>
+      <select id="fMin" aria-label="Marge minimum"><option value="">Toutes les annonces</option><option value="0.01" selected>Rentables</option><option value="5">Marge ≥ 5 €</option><option value="10">Marge ≥ 10 €</option><option value="25">Marge ≥ 25 €</option></select>
+      <select id="fSort" aria-label="Trier"><option value="net">Marge en €</option><option value="roi">Rendement %</option><option value="gap">Écart à la cote</option><option value="price">Prix croissant</option><option value="new">Plus récentes</option></select>
+      <label class="mute"><input type="checkbox" id="fNew" style="min-height:0;vertical-align:middle"> Nouvelles (24 h)</label>
+      <label class="mute"><input type="checkbox" id="fSus" checked style="min-height:0;vertical-align:middle"> Cacher les prix suspects</label>
+      <label class="mute"><input type="checkbox" id="sound" style="min-height:0;vertical-align:middle"> Son si nouvelle affaire</label>
+    </div>
+    <div class="rows" id="rows"></div>
+
+    <details>
+      <summary>Réglages des frais (calcul de la marge nette)</summary>
+      <form class="form" id="fees">
+        <label>Frais acheteur Vinted (%)<input name="buyFeePct" type="number" step="0.1" min="0"></label>
+        <label>+ fixe par achat (€)<input name="buyFeeFixed" type="number" step="0.01" min="0"></label>
+        <label>Port à l'achat (€)<input name="shipIn" type="number" step="0.01" min="0"></label>
+        <label>Commission revente Cardmarket (%)<input name="sellFeePct" type="number" step="0.1" min="0"></label>
+        <label>Port à la revente (€)<input name="shipOut" type="number" step="0.01" min="0"></label>
+      </form>
+      <p class="mute msg" id="feesMsg" role="status"></p>
+    </details>
+    <details>
+      <summary>Importer des annonces à la main (Leboncoin…)</summary>
+      <p class="mute">Format JSON : une liste d'objets avec title, price, url, site, cardKey, et éventuellement image et location.</p>
+      <textarea id="dealsIn" aria-label="Annonces à importer"></textarea>
+      <div class="bar" style="margin:10px 0 0"><button id="dealsImport">Importer</button><span id="dealsMsg" role="status"></span></div>
+    </details>
+  </section>
+
+  <section id="v-surveillance" data-view class="hidden">
+    <p class="mute" style="margin-top:0">Les cartes surveillées (♡) sont scannées sur Vinted toutes les ~5 minutes, que tu les possèdes ou non. Fixe une cote perso ou un prix d'achat max en cliquant sur l'image.
+      Liens Leboncoin/Vinted plafonnés à <select id="pct" aria-label="Pourcentage de la cote"><option>60</option><option>70</option><option selected>80</option><option>90</option></select> % de la cote.</p>
+    <div class="grid" id="gWatch"></div>
+  </section>
+
+<style>
+table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+th,td{text-align:start;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle}
+th{font-size:13px;color:var(--mute);font-weight:600}
+td.n,th.n{text-align:end;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+</style>
+  <section id="v-ventes" data-view class="hidden">
+    <h2 style="font-size:28px;margin-bottom:12px">Achats et ventes</h2>
+    <div class="stats" id="tradeStats" style="margin:0 0 20px"></div>
+    <form class="form" id="tradeForm" style="background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px">
+      <label>Carte achetée<input name="label" list="cardNames" required placeholder="ex. Dracaufeu VMAX 136/189"></label>
+      <label>Prix payé tout compris (€)<input name="buyPrice" type="number" step="0.01" min="0" required></label>
+      <label>Date<input name="buyDate" type="date"></label>
+      <label>Note<input name="note" placeholder="vendeur, état…"></label>
+      <button style="align-self:end">Ajouter l'achat</button>
+    </form>
+    <datalist id="cardNames"></datalist>
+    <p class="mute msg" id="tradeMsg" role="status"></p>
+    <div class="scroll"><table class="stack" id="trades"></table></div>
+  </section>
+
+  <section id="v-collection" data-view class="hidden">
     <div class="bar">
       <input id="filter" type="search" placeholder="Filtrer par nom ou extension" aria-label="Filtrer">
       <select id="sort" aria-label="Trier">
@@ -101,61 +198,10 @@ main{padding:24px 0 64px}
     <div class="grid" id="gCollection"></div>
   </section>
 
-  <section id="v-favoris" data-view class="hidden">
-    <p class="mute" style="margin-top:0">Les cartes favorites sont celles que Claude surveille sur Leboncoin et Vinted. Les liens ci-dessous ouvrent une recherche plafonnée à
-      <select id="pct" aria-label="Pourcentage de la cote"><option>60</option><option>70</option><option selected>80</option><option>90</option><option>100</option></select> % de la cote.</p>
-    <div class="grid" id="gFav"></div>
-  </section>
-
-<style>
-.top3{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px;margin:16px 0 32px}
-.hero{background:#141726;color:#fff;border-radius:18px;padding:14px;display:grid;grid-template-columns:96px minmax(0,1fr);gap:14px;text-decoration:none}
-.hero img,.row img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:12px;background:#2a2f4a}
-.hero .pct{font-family:Rubik,Inter,sans-serif;font-size:40px;font-weight:800;color:#3ddc84}
-.hero .t{font-weight:600;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.hero small{color:#b9bfdc}
-.rows{display:grid;gap:10px}
-.row{display:grid;grid-template-columns:64px minmax(0,1fr) auto;gap:14px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 14px}
-.row .t{font-weight:600}
-.row .m{color:var(--mute);font-size:14px}
-.row .r{text-align:end;display:grid;gap:2px;justify-items:end}
-.row .r .num{font-size:22px}
-.gap{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:700}
-.gap i{display:block;height:8px;border-radius:4px;background:currentColor;min-width:4px}
-.new{font-size:11px;font-weight:800;background:var(--red);color:#fff;border-radius:5px;padding:1px 6px;margin-inline-end:6px;vertical-align:2px}
-.x{min-height:32px;padding:0 10px;font-size:13px;background:transparent;color:var(--mute);border:1px solid var(--line)}
-@media(max-width:560px){.row{grid-template-columns:52px minmax(0,1fr)}.row .r{grid-column:1/-1;grid-auto-flow:column;justify-content:space-between;align-items:center}}
-textarea{width:100%;min-height:140px;font:14px/1.4 ui-monospace,monospace;border:1.5px solid var(--line);border-radius:10px;padding:10px;background:var(--card);color:var(--ink)}
-details{margin-top:32px}
-summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
-</style>
-  <section id="v-annonces" data-view class="hidden">
-    <div class="bar" style="justify-content:space-between">
-      <h2 style="font-size:32px">Meilleures annonces</h2>
-      <span class="bar" style="margin:0"><span id="scanInfo" class="mute"></span><button class="ghost" id="scanNow">Scanner maintenant</button></span>
-    </div>
-    <div class="top3" id="top3"></div>
-
-    <div class="bar">
-      <select id="fSite" aria-label="Site"><option value="">Tous les sites</option><option>Leboncoin</option><option>Vinted</option></select>
-      <select id="fCard" aria-label="Carte"><option value="">Toutes les cartes</option></select>
-      <select id="fGap" aria-label="Écart minimum"><option value="">Tout écart</option><option value="0">Sous la cote</option><option value="0.1">−10 % ou mieux</option><option value="0.2">−20 % ou mieux</option><option value="0.3">−30 % ou mieux</option></select>
-      <select id="fSort" aria-label="Trier"><option value="pct">Écart en %</option><option value="eur">Écart en €</option><option value="price">Prix croissant</option><option value="new">Plus récentes</option></select>
-      <label class="mute"><input type="checkbox" id="fNew" style="min-height:0;vertical-align:middle"> Nouvelles (24 h)</label>
-    </div>
-    <div class="rows" id="rows"></div>
-
-    <details>
-      <summary>Importer des résultats de scan à la main</summary>
-      <p class="mute">Format JSON : une liste d'objets avec title, price, url, site, cardKey, et éventuellement image et location.</p>
-      <textarea id="dealsIn" aria-label="Résultats de scan"></textarea>
-      <div class="bar" style="margin-top:10px"><button id="dealsImport">Importer</button><span id="dealsMsg" role="status"></span></div>
-    </details>
-  </section>
-
   <section id="v-ajouter" data-view class="hidden">
     <form class="bar" id="searchForm">
       <input id="q" type="search" placeholder="Nom de la carte en français, ex. Dracaufeu" aria-label="Rechercher une carte" autocomplete="off">
+      <select id="variant" aria-label="Version"><option value="normal">Normale / holo</option><option value="reverse">Reverse</option></select>
       <button>Rechercher</button>
     </form>
     <p id="searchMsg" role="status" class="mute"></p>
@@ -167,13 +213,13 @@ summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:
 dialog{border:0;border-radius:20px;padding:0;max-width:min(860px,94vw);width:100%;background:var(--card);color:var(--ink)}
 dialog::backdrop{background:rgba(10,12,24,.6)}
 .dlg{display:grid;grid-template-columns:minmax(0,260px) minmax(0,1fr);gap:24px;padding:24px}
+.dlg.one{grid-template-columns:1fr;max-width:520px}
 @media(max-width:640px){.dlg{grid-template-columns:1fr}.dlg img{max-width:240px;margin:0 auto}}
 .dlg img{width:100%;border-radius:14px}
 .kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin:14px 0}
 .kv div{background:var(--bg);border-radius:10px;padding:8px 10px}.kv small{color:var(--mute);display:block}.kv b{font-family:Rubik,Inter,sans-serif;font-size:18px}
-.form{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin:14px 0}
-.form label{display:grid;gap:4px;font-size:14px;color:var(--mute)}
 svg.spark{width:100%;height:120px;display:block}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 12px;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
 </style>
 <dialog id="dlg"><div id="dlgBody"></div></dialog>
 
@@ -181,8 +227,10 @@ svg.spark{width:100%;height:120px;display:block}
 {
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const eur = (n) => n == null ? '–' : n.toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' });
+const eur = (n) => n == null || isNaN(n) ? '–' : n.toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' });
+const sgn = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + eur(Math.abs(n));
 const safe = (u) => /^https:\/\//.test(u || '') ? esc(u) : '';
+const today = () => new Date().toLocaleDateString('sv');
 const PH = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 63 88"><rect width="63" height="88" rx="4" fill="#2a3a8c"/><circle cx="31.5" cy="44" r="15" fill="#ffcb05"/><text x="31.5" y="80" font-size="6" text-anchor="middle" fill="#fff" font-family="sans-serif">Image indisponible</text></svg>');
 const img = (c, q = 'low') => safe(c.image) ? `${esc(c.image)}/${q}.webp` : PH;
 // Image FR absente ou cassée → même carte en EN, puis dos de carte générique.
@@ -191,8 +239,9 @@ document.addEventListener('error', (e) => {
   if (i.tagName !== 'IMG' || i.src.startsWith('data:')) return;
   i.src = i.src.includes('/fr/') ? i.src.replace('/fr/', '/en/') : PH;
 }, true);
+const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 
-let S = { cards: {}, deals: [] };
+let S = { cards: {}, deals: [], trades: [], settings: {} };
 async function api(path, opt = {}) {
   const r = await fetch(path, { ...opt, headers: { 'Content-Type': 'application/json' }, body: opt.body && JSON.stringify(opt.body) });
   const j = await r.json().catch(() => ({}));
@@ -201,100 +250,158 @@ async function api(path, opt = {}) {
 }
 const load = async () => { S = await api('/api/state'); render(); };
 
+// ---------- calculs ----------
 const K = (c) => c.key || c.id;
-const ref = (c) => c?.price?.ref ?? c?.price?.trend ?? null; // trend : données d'avant la v2, le temps de l'actualisation
+const ref = (c) => c?.refPerso ?? c?.price?.ref ?? c?.price?.trend ?? null; // cote perso > moyenne 30 j
 const move = (c) => c.price?.avg7 && c.price?.trend ? (c.price.trend - c.price.avg7) / c.price.avg7 : null;
 const num = (c) => `${c.localId}${c.setTotal ? '/' + c.setTotal : ''}`;
 const label = (c) => `${c.name} ${num(c)}${c.variant === 'reverse' ? ' reverse' : ''}`;
+const fee = () => S.settings;
+const buyCost = (p) => p * (1 + fee().buyFeePct / 100) + fee().buyFeeFixed + fee().shipIn; // prix payé tout compris
+const resaleNet = (c) => { const r = ref(c); return r == null ? null : r * (1 - fee().sellFeePct / 100) - fee().shipOut; }; // encaissé à la revente
+const enrich = (d) => {
+  const c = d.cardKey && S.cards[d.cardKey], r = ref(c), cost = buyCost(d.price), net = c && r != null ? resaleNet(c) - cost : null;
+  return { d, c, r, cost, net, roi: net != null ? net / cost : null, gap: r ? (d.price - r) / r : null, underMax: c?.maxBuy != null && d.price <= c.maxBuy };
+};
+const ago = (iso) => { const h = (Date.now() - Date.parse(iso)) / 36e5; return h < 1 / 60 ? 'à l\'instant' : h < 1 ? `il y a ${Math.round(h * 60)} min` : h < 24 ? `il y a ${Math.floor(h)} h` : `il y a ${Math.floor(h / 24)} j`; };
+const isNew = (d) => Date.now() - Date.parse(d.firstSeen) < 864e5;
+const tradeProfit = (t) => t.sellPrice == null ? null : t.sellPrice - (t.sellFees || 0) - t.buyPrice;
+
 function links(c, pct = +$('#pct').value) {
   const q = encodeURIComponent(`pokemon ${label(c)}`);
-  const r = ref(c), max = r ? Math.max(1, Math.round(r * pct / 100)) : null;
+  const r = ref(c), max = c.maxBuy ?? (r ? Math.max(1, Math.round(r * pct / 100)) : null);
   return `<div class="links">
-    <a href="https://www.leboncoin.fr/recherche?text=${q}${max ? '&price=0-' + max : ''}" target="_blank" rel="noopener">Leboncoin${max ? ' ≤ ' + max + ' €' : ''}</a>
-    <a href="https://www.vinted.fr/catalog?search_text=${q}${max ? '&price_to=' + max + '&currency=EUR' : ''}" target="_blank" rel="noopener">Vinted${max ? ' ≤ ' + max + ' €' : ''}</a>
+    <a href="https://www.leboncoin.fr/recherche?text=${q}${max ? '&price=0-' + Math.round(max) : ''}" target="_blank" rel="noopener">Leboncoin${max ? ' ≤ ' + Math.round(max) + ' €' : ''}</a>
+    <a href="https://www.vinted.fr/catalog?search_text=${q}${max ? '&price_to=' + Math.round(max) + '&currency=EUR' : ''}" target="_blank" rel="noopener">Vinted${max ? ' ≤ ' + Math.round(max) + ' €' : ''}</a>
     <a href="https://www.cardmarket.com/fr/Pokemon/Products/Search?searchString=${encodeURIComponent(c.name)}" target="_blank" rel="noopener">Cardmarket</a></div>`;
 }
 
-function tile(c, withLinks) {
+function tile(c, mode) {
   const m = move(c);
+  const deals = mode === 'watch' ? S.deals.map(enrich).filter((x) => x.d.cardKey === K(c) && !x.d.suspect) : [];
+  const best = deals.reduce((b, x) => (x.net ?? -1e9) > (b?.net ?? -1e9) ? x : b, null);
   return `<article class="c" data-key="${esc(K(c))}">
     <img src="${img(c)}" alt="${esc(c.name)}" loading="lazy" data-open>
-    <button class="fav" data-fav aria-pressed="${c.fav}" aria-label="${c.fav ? 'Retirer des' : 'Ajouter aux'} favoris">${c.fav ? '♥' : '♡'}</button>
+    <button class="fav" data-fav aria-pressed="${c.fav}" aria-label="${c.fav ? 'Ne plus surveiller' : 'Surveiller'}">${c.fav ? '♥' : '♡'}</button>
     <h3>${esc(c.name)} ${c.variant === 'reverse' ? '<span class="tag">Reverse</span>' : ''}</h3>
-    <div class="meta">${esc(c.setName)} · ${esc(num(c))} · ×${esc(c.qty)}</div>
-    <div class="price"><b>${eur(ref(c))}</b>${m == null ? '' : `<span class="${m >= 0 ? 'up' : 'down'}" title="Tendance vs moyenne 7 j">${m >= 0 ? '▲' : '▼'} ${Math.abs(m * 100).toFixed(1)} %</span>`}</div>
-    ${withLinks ? links(c) : ''}
+    <div class="meta">${esc(c.setName)} · ${esc(num(c))}${c.qty ? ' · ×' + esc(c.qty) : ' · pas possédée'}</div>
+    <div class="price"><b>${eur(ref(c))}</b>${c.refPerso != null ? '<span class="tag p">cote perso</span>' : m == null ? '' : `<span class="${m >= 0 ? 'up' : 'down'}" title="Tendance vs moyenne 7 j">${m >= 0 ? '▲' : '▼'} ${Math.abs(m * 100).toFixed(1)} %</span>`}</div>
+    ${mode === 'watch' ? `<div class="meta">${c.maxBuy != null ? 'Achat max ' + eur(c.maxBuy) + ' · ' : ''}${deals.length} annonce(s)${best?.net > 0 ? ` · <b class="up">meilleure marge ${sgn(best.net)}</b>` : ''}</div>${links(c)}` : ''}
   </article>`;
 }
 
-// Annonce enrichie : carte liée, cote, écart.
-const enrich = (d) => { const c = d.cardKey && S.cards[d.cardKey]; const r = ref(c); return { d, c, r, gap: r ? (d.price - r) / r : null, eurGap: r ? d.price - r : null }; };
-const ago = (iso) => { const h = (Date.now() - Date.parse(iso)) / 36e5; return h < 1 ? 'il y a moins d\'une heure' : h < 24 ? `il y a ${Math.floor(h)} h` : `il y a ${Math.floor(h / 24)} j`; };
-const isNew = (d) => Date.now() - Date.parse(d.firstSeen) < 864e5;
-
+// ---------- rendu ----------
 function render() {
-  const cards = Object.values(S.cards);
-  const total = cards.reduce((s, c) => s + (ref(c) || 0) * c.qty, 0);
-  const paid = cards.filter((c) => c.paid != null);
-  const gain = paid.reduce((s, c) => s + ((ref(c) || 0) - c.paid) * c.qty, 0);
+  const cards = Object.values(S.cards), owned = cards.filter((c) => c.qty > 0);
   const deals = S.deals.map(enrich);
-  $('#sTotal').textContent = eur(total);
-  $('#sCount').textContent = cards.reduce((s, c) => s + c.qty, 0);
-  $('#sGain').textContent = paid.length ? (gain >= 0 ? '+' : '') + eur(gain) : '–';
-  $('#sDeals').textContent = deals.filter((x) => x.gap != null && x.gap < 0).length;
+  const sold = S.trades.filter((t) => t.sellPrice != null), stock = S.trades.filter((t) => t.sellPrice == null);
+  const stockNet = stock.reduce((s, t) => s + (resaleNet(S.cards[t.cardKey]) ?? 0), 0);
+  $('#sTotal').textContent = eur(owned.reduce((s, c) => s + (ref(c) || 0) * c.qty, 0));
+  $('#sProfit').textContent = sold.length ? sgn(sold.reduce((s, t) => s + tradeProfit(t), 0)) : '–';
+  $('#sStock').textContent = stock.length ? eur(stockNet) : '–';
+  $('#sDeals').textContent = deals.filter((x) => x.net > 0 && !x.d.suspect).length;
   $('#upd').textContent = S.refreshing ? 'Mise à jour des prix en cours…'
     : S.lastRefresh ? 'Prix moyen Cardmarket 30 j · actualisé le ' + new Date(S.lastRefresh).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }) : 'Prix moyen Cardmarket sur 30 jours';
 
   const f = $('#filter').value.trim().toLowerCase();
   const sorts = { value: (a, b) => (ref(b) || 0) * b.qty - (ref(a) || 0) * a.qty, ref: (a, b) => (ref(b) || 0) - (ref(a) || 0),
     move: (a, b) => (move(b) ?? -9) - (move(a) ?? -9), name: (a, b) => a.name.localeCompare(b.name, 'fr'), added: (a, b) => (b.added || '').localeCompare(a.added || '') };
-  const list = cards.filter((c) => !f || (c.name + ' ' + c.setName).toLowerCase().includes(f)).sort(sorts[$('#sort').value]);
-  $('#gCollection').innerHTML = list.map((c) => tile(c, false)).join('') ||
-    `<div class="empty">${cards.length ? 'Aucune carte ne correspond.' : 'Ta collection est vide. Va dans « + Ajouter des cartes » pour commencer.'}</div>`;
-  const favs = cards.filter((c) => c.fav).sort(sorts.ref);
-  $('#gFav').innerHTML = favs.map((c) => tile(c, true)).join('') || '<div class="empty">Clique sur ♡ sur une carte pour que Claude la surveille.</div>';
+  $('#gCollection').innerHTML = owned.filter((c) => !f || (c.name + ' ' + c.setName).toLowerCase().includes(f)).sort(sorts[$('#sort').value]).map((c) => tile(c)).join('') ||
+    `<div class="empty">${owned.length ? 'Aucune carte ne correspond.' : 'Ta collection est vide. Va dans « + Ajouter » pour commencer.'}</div>`;
+  $('#gWatch').innerHTML = cards.filter((c) => c.fav).sort(sorts.ref).map((c) => tile(c, 'watch')).join('') ||
+    '<div class="empty">Aucune carte surveillée. Dans « + Ajouter », clique sur « Surveiller » pour suivre une carte sans la posséder, ou sur ♡ sur une carte de ta collection.</div>';
+  $('#cardNames').innerHTML = cards.map((c) => `<option value="${esc(label(c))}">`).join('');
 
   const sel = $('#fCard'), cur = sel.value;
   sel.innerHTML = '<option value="">Toutes les cartes</option>' + [...new Set(S.deals.map((d) => d.cardKey).filter((k) => S.cards[k]))]
     .map((k) => `<option value="${esc(k)}"${k === cur ? ' selected' : ''}>${esc(label(S.cards[k]))}</option>`).join('');
+  const fe = $('#fees');
+  for (const [k, v] of Object.entries(fee())) if (fe.elements[k] && document.activeElement !== fe.elements[k]) fe.elements[k].value = v;
+  $('#feeLine').textContent = `Marge nette = cote × (1 − ${fee().sellFeePct} % commission) − ${eur(fee().shipOut)} de port à la revente, moins le prix payé + ${fee().buyFeePct} % + ${eur(fee().buyFeeFixed)} de frais Vinted + ${eur(fee().shipIn)} de port.`;
   renderDeals(deals);
+  renderTrades();
+  notify(deals);
 }
 
-function gapHtml(x) {
-  if (x.gap == null) return '<span class="mute">cote inconnue</span>';
-  const cls = x.gap <= -0.1 ? 'up' : x.gap < 0.05 ? 'mute' : 'down';
-  return `<span class="gap ${cls}"><i style="width:${Math.min(60, Math.abs(x.gap) * 120).toFixed(0)}px"></i>${x.gap > 0 ? '+' : '−'}${Math.abs(x.gap * 100).toFixed(0)} % · ${x.eurGap > 0 ? '+' : '−'}${eur(Math.abs(x.eurGap))}</span>`;
+function marginHtml(x) {
+  if (x.net == null) return '<span class="mute">cote inconnue : marge non calculable</span>';
+  const cls = x.net >= 5 ? 'up' : x.net > 0 ? 'mute' : 'down';
+  return `<span class="gap ${cls}"><i style="width:${Math.min(60, Math.abs(x.roi) * 100).toFixed(0)}px"></i>Marge ${sgn(x.net)} · rendement ${(x.roi * 100).toFixed(0)} %<span class="mute" style="font-weight:500">· ${x.gap > 0 ? '+' : '−'}${Math.abs(x.gap * 100).toFixed(0)} % vs cote</span></span>`;
 }
 
 function renderDeals(all) {
   const sc = S.scan;
   $('#scanInfo').textContent = S.scanning ? 'Scan Vinted en cours…'
     : !sc ? 'Scan Vinted automatique : démarre quelques secondes après le lancement du serveur.'
-    : !sc.favs ? 'Scan Vinted automatique : ajoute des favoris (♡) pour qu\'ils soient surveillés.'
-    : sc.ok ? `Vinted scanné ${ago(sc.lastRun)} · ${sc.favs} favori(s) · ${all.length} annonce(s) · prochain scan ${new Date(sc.nextRun).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`
+    : !sc.favs ? 'Scan Vinted : surveille au moins une carte pour lancer la recherche.'
+    : sc.ok ? `Vinted scanné ${ago(sc.lastRun)} · ${sc.favs} carte(s) surveillée(s) · prochain scan ${new Date(sc.nextRun).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`
     : `⚠️ Scan Vinted en échec : ${sc.error}`;
   $('#scanInfo').className = sc && sc.ok === false ? 'down' : 'mute';
-  const best = all.filter((x) => x.gap != null && x.gap < 0).sort((a, b) => a.gap - b.gap).slice(0, 3);
+
+  const best = all.filter((x) => x.net > 0 && !x.d.suspect).sort((a, b) => b.net - a.net).slice(0, 3);
   $('#top3').innerHTML = best.map((x) => `<a class="hero" href="${safe(x.d.url)}" target="_blank" rel="noopener">
       <img src="${safe(x.d.image) || (x.c ? img(x.c) : PH)}" alt="" loading="lazy">
-      <div><div class="pct">−${Math.abs(x.gap * 100).toFixed(0)} %</div>
+      <div><div class="pct">${sgn(x.net)}</div>
         <div class="t">${isNew(x.d) ? '<span class="new">NOUVEAU</span>' : ''}${esc(x.d.title)}</div>
-        <small>${eur(x.d.price)} au lieu de ${eur(x.r)} · ${esc(x.d.site)}</small></div></a>`).join('')
-    || '<div class="empty" style="grid-column:1/-1">Aucune annonce sous la cote pour l\'instant. Les scans planifiés rempliront cette page.</div>';
+        <small>${eur(x.d.price)} sur ${esc(x.d.site)} · ${eur(x.cost)} tout compris</small>
+        <small>Revente ≈ ${eur(resaleNet(x.c))} net · rendement ${(x.roi * 100).toFixed(0)} %</small></div></a>`).join('')
+    || `<div class="empty" style="grid-column:1/-1">${Object.values(S.cards).some((c) => c.fav) ? 'Aucune annonce rentable pour l\'instant, frais compris. Le scan continue toutes les ~5 minutes.' : 'Surveille des cartes (onglet « + Ajouter », bouton « Surveiller ») : le serveur scannera Vinted pour toi.'}</div>`;
 
-  const site = $('#fSite').value, card = $('#fCard').value, g = $('#fGap').value, onlyNew = $('#fNew').checked;
-  const sorts = { pct: (a, b) => (a.gap ?? 9) - (b.gap ?? 9), eur: (a, b) => (a.eurGap ?? 1e9) - (b.eurGap ?? 1e9), price: (a, b) => a.d.price - b.d.price,
-    new: (a, b) => b.d.firstSeen.localeCompare(a.d.firstSeen) };
-  const rows = all.filter((x) => (!site || x.d.site === site) && (!card || x.d.cardKey === card) && (g === '' || (x.gap != null && x.gap <= -g && x.gap < 0)) && (!onlyNew || isNew(x.d)))
-    .sort(sorts[$('#fSort').value]);
+  const site = $('#fSite').value, card = $('#fCard').value, min = $('#fMin').value, onlyNew = $('#fNew').checked, hideSus = $('#fSus').checked;
+  const sorts = { net: (a, b) => (b.net ?? -1e9) - (a.net ?? -1e9), roi: (a, b) => (b.roi ?? -9) - (a.roi ?? -9), gap: (a, b) => (a.gap ?? 9) - (b.gap ?? 9),
+    price: (a, b) => a.d.price - b.d.price, new: (a, b) => b.d.firstSeen.localeCompare(a.d.firstSeen) };
+  const rows = all.filter((x) => (!site || x.d.site === site) && (!card || x.d.cardKey === card) && (min === '' || (x.net != null && x.net >= +min))
+    && (!onlyNew || isNew(x.d)) && (!hideSus || !x.d.suspect)).sort(sorts[$('#fSort').value]);
   $('#rows').innerHTML = rows.map((x) => `<div class="row">
       <img src="${safe(x.d.image) || (x.c ? img(x.c) : PH)}" alt="" loading="lazy">
-      <div><a class="t" href="${safe(x.d.url)}" target="_blank" rel="noopener">${isNew(x.d) ? '<span class="new">NOUVEAU</span>' : ''}${esc(x.d.title)}</a>
-        <div class="m">${esc(x.d.site)}${x.d.location ? ' · ' + esc(x.d.location) : ''}${x.c ? ' · ' + esc(label(x.c)) + ' · cote ' + eur(x.r) : ''} · vue ${ago(x.d.firstSeen)}${x.d.note ? ' · ' + esc(x.d.note) : ''}</div>
-        ${gapHtml(x)}</div>
-      <div class="r"><span class="num">${eur(x.d.price)}</span>${x.d.prevPrice ? `<s class="mute">${eur(x.d.prevPrice)}</s>` : ''}<button class="x" data-hide="${safe(x.d.url)}">Masquer</button></div>
-    </div>`).join('') || (all.length ? '<div class="empty">Aucune annonce ne correspond aux filtres.</div>' : '');
+      <div><a class="t" href="${safe(x.d.url)}" target="_blank" rel="noopener">${isNew(x.d) ? '<span class="new">NOUVEAU</span>' : ''}${x.d.suspect ? '<span class="warn">PRIX SUSPECT</span>' : ''}${x.underMax ? '<span class="okmax">≤ TON MAX</span>' : ''}${esc(x.d.title)}</a>
+        <div class="m">${esc(x.d.site)}${x.d.location ? ' · ' + esc(x.d.location) : ''}${x.c ? ' · ' + esc(label(x.c)) + ' · cote ' + eur(x.r) : ''} · vue ${ago(x.d.firstSeen)}</div>
+        ${marginHtml(x)}</div>
+      <div class="r"><span class="num">${eur(x.d.price)}</span>${x.d.prevPrice ? `<s class="mute">${eur(x.d.prevPrice)}</s>` : ''}
+        <span class="bar" style="margin:0;gap:6px"><button class="sm" data-bought="${safe(x.d.url)}">Acheté</button><button class="sm ghost" data-hide="${safe(x.d.url)}">Masquer</button></span></div>
+    </div>`).join('') || (all.length ? '<div class="empty">Aucune annonce ne correspond aux filtres. Essaie « Toutes les annonces ».</div>' : '');
 }
+
+function renderTrades() {
+  const T = S.trades, sold = T.filter((t) => t.sellPrice != null), stock = T.filter((t) => t.sellPrice == null);
+  const invested = stock.reduce((s, t) => s + t.buyPrice, 0), profit = sold.reduce((s, t) => s + tradeProfit(t), 0);
+  const cost = sold.reduce((s, t) => s + t.buyPrice, 0), ca = sold.reduce((s, t) => s + t.sellPrice, 0);
+  const stats = [['Argent immobilisé en stock', eur(invested)], ['Chiffre d\'affaires', eur(ca)], ['Bénéfice réalisé', sold.length ? sgn(profit) : '–'], ['Rendement réalisé', cost ? (profit / cost * 100).toFixed(0) + ' %' : '–']];
+  $('#tradeStats').innerHTML = stats.map(([k, v]) => `<div class="stat"><small>${k}</small><div class="big">${v}</div></div>`).join('');
+  $('#trades').innerHTML = T.length ? `<thead><tr><th>Carte</th><th class="n">Achat</th><th class="n">Vente</th><th class="n">Bénéfice</th><th></th></tr></thead><tbody>` + T.map((t) => {
+    const c = S.cards[t.cardKey], p = tradeProfit(t), est = c && t.sellPrice == null ? resaleNet(c) - t.buyPrice : null;
+    return `<tr><td>${t.url ? `<a href="${safe(t.url)}" target="_blank" rel="noopener">${esc(t.label)}</a>` : esc(t.label)}${t.note ? `<div class="mute" style="font-size:13px">${esc(t.note)}</div>` : ''}</td>
+      <td class="n">${eur(t.buyPrice)}<div class="mute" style="font-size:13px">${esc(t.buyDate || '')}</div></td>
+      <td class="n">${t.sellPrice != null ? eur(t.sellPrice) + `<div class="mute" style="font-size:13px">${esc(t.sellDate || '')}${t.sellFees ? ' · frais ' + eur(t.sellFees) : ''}</div>` : '<span class="mute">en stock</span>'}</td>
+      <td class="n">${p != null ? `<b class="${p >= 0 ? 'up' : 'down'}">${sgn(p)}</b>` : est != null ? `<span class="mute">≈ ${sgn(est)} estimé</span>` : ''}</td>
+      <td class="n"><span class="bar" style="margin:0;gap:6px;justify-content:end">${t.sellPrice == null ? `<button class="sm" data-sell="${esc(t.id)}">Vendu…</button>` : `<button class="sm ghost" data-unsell="${esc(t.id)}">Annuler la vente</button>`}<button class="sm ghost" data-deltrade="${esc(t.id)}">Supprimer</button></span></td></tr>`;
+  }).join('') + '</tbody>' : '<tbody><tr><td class="mute">Aucun achat noté. Clique sur « Acheté » sur une annonce, ou ajoute un achat ci-dessus.</td></tr></tbody>';
+}
+
+// Nouvelles affaires rentables : pastille sur l'onglet, compteur dans le titre, son optionnel.
+let lastBeep = store.get('lastBeep', new Date().toISOString());
+function notify(deals) {
+  const seen = store.get('seenDeals', new Date(0).toISOString());
+  const fresh = deals.filter((x) => x.net > 0 && !x.d.suspect && x.d.firstSeen > seen);
+  const onTab = !$('#v-annonces').classList.contains('hidden') && document.visibilityState === 'visible';
+  if (onTab) store.set('seenDeals', new Date().toISOString());
+  const n = onTab ? 0 : fresh.length;
+  document.title = (n ? `(${n}) ` : '') + 'Ma collection Pokémon';
+  $('#newDot').textContent = n; $('#newDot').classList.toggle('hidden', !n);
+  if ($('#sound').checked && fresh.some((x) => x.d.firstSeen > lastBeep)) { beep(); lastBeep = new Date().toISOString(); store.set('lastBeep', lastBeep); }
+}
+let actx = null;
+function beep() {
+  try {
+    actx ||= new AudioContext();
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.frequency.value = 880; g.gain.setValueAtTime(0.15, actx.currentTime); g.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + 0.5);
+    o.connect(g).connect(actx.destination); o.start(); o.stop(actx.currentTime + 0.5);
+  } catch {}
+}
+$('#sound').checked = store.get('sound', false);
+$('#sound').onchange = () => { store.set('sound', $('#sound').checked); if ($('#sound').checked) beep(); }; // le clic débloque l'audio
+document.addEventListener('visibilitychange', () => render());
 
 function spark(h) {
   if (!h || h.length < 2) return '<p class="mute">L\'historique se construit à chaque actualisation (un point par jour).</p>';
@@ -306,23 +413,26 @@ function spark(h) {
 
 function openCard(key) {
   const c = S.cards[key]; if (!c) return;
-  const p = c.price || {};
-  const k = encodeURIComponent(key);
+  const p = c.price || {}, k = encodeURIComponent(key);
   $('#dlgBody').innerHTML = `<div class="dlg">
     <img src="${img(c, 'high')}" alt="${esc(c.name)}">
     <div>
       <h2 style="font-size:32px">${esc(c.name)} ${c.variant === 'reverse' ? '<span class="tag">Reverse</span>' : ''}</h2>
-      <div class="mute">${esc(c.setName)} · ${esc(num(c))}${c.rarity ? ' · ' + esc(c.rarity) : ''}</div>
-      <div class="kv"><div><small>Moyenne 30 j (cote)</small><b>${eur(p.avg30 ?? ref(c))}</b></div><div><small>Moy. 7 j</small><b>${eur(p.avg7)}</b></div>
-        <div><small>Tendance</small><b>${eur(p.trend)}</b></div><div><small>Plus bas</small><b>${eur(p.low)}</b></div></div>
+      <div class="mute">${esc(c.setName)} · ${esc(num(c))}${c.rarity ? ' · ' + esc(c.rarity) : ''}${c.nameEn ? ' · EN : ' + esc(c.nameEn) : ''}</div>
+      <div class="kv"><div><small>Moyenne 30 j</small><b>${eur(p.avg30 ?? p.ref)}</b></div><div><small>Moy. 7 j</small><b>${eur(p.avg7)}</b></div>
+        <div><small>Moy. 1 j</small><b>${eur(p.avg1)}</b></div><div><small>Tendance</small><b>${eur(p.trend)}</b></div><div><small>Plus bas</small><b>${eur(p.low)}</b></div>
+        <div><small>Revente nette</small><b>${eur(resaleNet(c))}</b></div></div>
       ${spark(c.history)}
       <form class="form" id="edit">
-        <label>Quantité<input name="qty" type="number" min="1" max="999" value="${esc(c.qty)}"></label>
+        <label>Quantité possédée<input name="qty" type="number" min="0" max="999" value="${esc(c.qty)}"></label>
         <label>Prix payé (€)<input name="paid" type="number" min="0" step="0.01" value="${esc(c.paid ?? '')}"></label>
+        <label>Cote perso (€)<input name="refPerso" type="number" min="0" step="0.01" value="${esc(c.refPerso ?? '')}" placeholder="${esc(p.ref ?? '')}"></label>
+        <label>Prix d'achat max (€)<input name="maxBuy" type="number" min="0" step="0.01" value="${esc(c.maxBuy ?? '')}"></label>
         <label>État<select name="condition">${['M', 'NM', 'EX', 'GD', 'LP', 'PL', 'PO'].map((s) => `<option${s === c.condition ? ' selected' : ''}>${s}</option>`).join('')}</select></label>
       </form>
+      <p class="mute" style="font-size:14px;margin:0 0 12px">Cote perso : remplace la moyenne Cardmarket partout (valeur, marges). Utile pour les cartes chères ou rares. Quantité 0 = carte seulement surveillée.</p>
       ${links(c)}
-      <div class="bar" style="margin:18px 0 0"><button id="save">Enregistrer</button><button class="ghost" id="close">Fermer</button><button class="ghost" id="del" style="color:var(--down)">Retirer de la collection</button></div>
+      <div class="bar" style="margin:18px 0 0"><button id="save">Enregistrer</button><button class="ghost" id="close">Fermer</button><button class="ghost" id="del" style="color:var(--down)">Supprimer la carte</button></div>
       <p id="dlgMsg" role="status" class="down"></p>
     </div></div>`;
   $('#dlg').showModal();
@@ -332,45 +442,94 @@ function openCard(key) {
     catch (e) { $('#dlgMsg').textContent = e.message; }
   };
   $('#del').onclick = async () => {
-    if (!confirm(`Retirer ${label(c)} de ta collection ?`)) return;
+    if (!confirm(`Supprimer ${label(c)} (collection et surveillance) ?`)) return;
     await api('/api/cards/' + k, { method: 'DELETE' }); delete S.cards[key]; $('#dlg').close(); render();
   };
 }
 
-// Onglets (#collection, #favoris, #annonces, #ajouter)
+function openSell(id) {
+  const t = S.trades.find((x) => x.id === id); if (!t) return;
+  const c = S.cards[t.cardKey], guess = c ? Math.round(ref(c) * 100) / 100 : '';
+  $('#dlgBody').innerHTML = `<div class="dlg one"><div>
+    <h2 style="font-size:26px">Vente : ${esc(t.label)}</h2>
+    <p class="mute">Acheté ${eur(t.buyPrice)}${t.buyDate ? ' le ' + esc(t.buyDate) : ''}.</p>
+    <form class="form" id="sellForm">
+      <label>Prix de vente (€)<input name="sellPrice" type="number" step="0.01" min="0" required value="${esc(guess)}"></label>
+      <label>Frais + port payés (€)<input name="sellFees" type="number" step="0.01" min="0" value="${guess ? (guess * fee().sellFeePct / 100 + fee().shipOut).toFixed(2) : ''}"></label>
+      <label>Date<input name="sellDate" type="date" value="${today()}"></label>
+    </form>
+    <div class="bar" style="margin:0"><button id="sellOk">Enregistrer la vente</button><button class="ghost" id="close">Annuler</button></div>
+    <p id="dlgMsg" role="status" class="down"></p></div></div>`;
+  $('#dlg').showModal();
+  $('#close').onclick = () => $('#dlg').close();
+  $('#sellOk').onclick = async () => {
+    try { Object.assign(t, await api('/api/trades/' + id, { method: 'PATCH', body: Object.fromEntries(new FormData($('#sellForm'))) })); $('#dlg').close(); render(); }
+    catch (e) { $('#dlgMsg').textContent = e.message; }
+  };
+}
+
+// ---------- onglets (#annonces, #surveillance, #ventes, #collection, #ajouter) ----------
 function show(v) {
-  if (!document.getElementById('v-' + v)) v = 'collection';
+  if (!document.getElementById('v-' + v)) v = 'annonces';
   document.querySelectorAll('[data-view]').forEach((s) => s.classList.toggle('hidden', s.id !== 'v-' + v));
   document.querySelectorAll('nav button').forEach((b) => b.setAttribute('aria-selected', b.dataset.v === v));
+  if (v === 'annonces') render();
 }
-document.querySelector('nav').onclick = (e) => { const v = e.target.dataset?.v; if (v) location.hash = v; };
+document.querySelector('nav').onclick = (e) => { const v = e.target.closest('button')?.dataset.v; if (v) location.hash = v; };
 addEventListener('hashchange', () => show(location.hash.slice(1)));
 show(location.hash.slice(1));
 
+// ---------- actions ----------
 document.addEventListener('click', async (e) => {
-  const hide = e.target.closest('[data-hide]');
-  if (hide) { await api('/api/deals/hide', { method: 'POST', body: { url: hide.dataset.hide } }); S.deals = S.deals.filter((d) => d.url !== hide.dataset.hide); return render(); }
-  const art = e.target.closest('.c[data-key]'); if (!art) return;
-  const key = art.dataset.key;
-  if (e.target.closest('[data-fav]')) {
-    S.cards[key] = await api('/api/cards/' + encodeURIComponent(key), { method: 'PATCH', body: { fav: !S.cards[key].fav } }); render();
-  } else if (e.target.closest('[data-open]')) openCard(key);
+  const t = e.target.closest('button,[data-open]'); if (!t) return;
+  try {
+    if (t.dataset.hide) { await api('/api/deals/hide', { method: 'POST', body: { url: t.dataset.hide } }); S.deals = S.deals.filter((d) => d.url !== t.dataset.hide); return render(); }
+    if (t.dataset.bought) {
+      const x = enrich(S.deals.find((d) => d.url === t.dataset.bought));
+      const tr = await api('/api/trades', { method: 'POST', body: { label: x.c ? label(x.c) : x.d.title, cardKey: x.d.cardKey, buyPrice: Math.round(x.cost * 100) / 100, url: x.d.url, note: `${x.d.site} · ${eur(x.d.price)} + frais` } });
+      S.trades.unshift(tr);
+      await api('/api/deals/hide', { method: 'POST', body: { url: x.d.url } }); S.deals = S.deals.filter((d) => d.url !== x.d.url);
+      location.hash = 'ventes'; $('#tradeMsg').textContent = `Achat noté : ${tr.label} pour ${eur(tr.buyPrice)} tout compris.`; return render();
+    }
+    if (t.dataset.sell) return openSell(t.dataset.sell);
+    if (t.dataset.unsell) { const tr = S.trades.find((x) => x.id === t.dataset.unsell); Object.assign(tr, await api('/api/trades/' + tr.id, { method: 'PATCH', body: { sellPrice: null, sellFees: null, sellDate: null } })); return render(); }
+    if (t.dataset.deltrade) {
+      if (!confirm('Supprimer cette transaction ?')) return;
+      await api('/api/trades/' + t.dataset.deltrade, { method: 'DELETE' }); S.trades = S.trades.filter((x) => x.id !== t.dataset.deltrade); return render();
+    }
+    const art = t.closest('.c[data-key]');
+    if (art && 'fav' in t.dataset) { const key = art.dataset.key; S.cards[key] = await api('/api/cards/' + encodeURIComponent(key), { method: 'PATCH', body: { fav: !S.cards[key].fav } }); return render(); }
+    if (art && 'open' in t.dataset) return openCard(art.dataset.key);
+  } catch (err) { alert(err.message); }
 });
 
-['#filter', '#sort', '#pct', '#fSite', '#fCard', '#fGap', '#fSort', '#fNew'].forEach((s) => $(s).addEventListener(s === '#filter' ? 'input' : 'change', render));
+['#filter', '#sort', '#pct', '#fSite', '#fCard', '#fMin', '#fSort', '#fNew', '#fSus'].forEach((s) => $(s).addEventListener(s === '#filter' ? 'input' : 'change', render));
+
+$('#fees').addEventListener('change', async () => {
+  try { S.settings = await api('/api/settings', { method: 'PATCH', body: Object.fromEntries(new FormData($('#fees'))) }); $('#feesMsg').textContent = 'Frais enregistrés, marges recalculées.'; render(); }
+  catch (e) { $('#feesMsg').textContent = 'Erreur : ' + e.message; }
+});
+
+$('#tradeForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const fd = Object.fromEntries(new FormData(e.target));
+  const c = Object.values(S.cards).find((x) => label(x) === fd.label.trim());
+  try {
+    const tr = await api('/api/trades', { method: 'POST', body: { ...fd, cardKey: c ? K(c) : null, buyDate: fd.buyDate || today() } });
+    S.trades.unshift(tr); e.target.reset(); $('#tradeMsg').textContent = `Achat noté : ${tr.label}.${c ? '' : ' (carte inconnue : bénéfice estimé indisponible tant qu\'elle n\'est pas ajoutée)'}`; render();
+  } catch (err) { $('#tradeMsg').textContent = 'Erreur : ' + err.message; }
+};
 
 $('#refresh').onclick = async () => {
   await api('/api/refresh', { method: 'POST' });
   $('#upd').textContent = 'Mise à jour des prix en cours…';
   const t = setInterval(async () => { await load(); if (!S.refreshing) clearInterval(t); }, 4000);
 };
-
 $('#scanNow').onclick = async () => {
   await api('/api/scan', { method: 'POST' }); S.scanning = true; render();
   const t = setInterval(async () => { await load(); if (!S.scanning) clearInterval(t); }, 4000);
 };
-const showVersion =() => api('/api/version').then((v) => { $('#update').title = 'Version ' + v.version; }).catch(() => {});
-showVersion();
+api('/api/version').then((v) => { $('#update').title = 'Version ' + v.version; }).catch(() => {});
 $('#update').onclick = async () => {
   const b = $('#update'); b.disabled = true; b.textContent = 'Mise à jour…';
   try {
@@ -387,18 +546,19 @@ $('#searchForm').onsubmit = async (e) => {
   $('#searchMsg').textContent = 'Recherche…'; $('#gSearch').innerHTML = '';
   try {
     const res = await api('/api/search?q=' + encodeURIComponent(q));
-    $('#searchMsg').textContent = res.length ? `${res.length} carte(s). Choisis la version : normale (ou holo) ou reverse.` : 'Aucune carte trouvée. Essaie le nom français exact.';
+    $('#searchMsg').textContent = res.length ? `${res.length} carte(s). « Collection » = tu la possèdes ; « Surveiller » = le serveur cherche les bonnes affaires sur Vinted.` : 'Aucune carte trouvée. Essaie le nom français exact.';
     $('#gSearch').innerHTML = res.map((c) => `<article class="c"><img src="${img(c)}" alt="${esc(c.name)}" loading="lazy">
       <h3>${esc(c.name)}</h3><div class="meta">${esc(c.id)}</div>
-      <div class="two"><button data-add="${esc(c.id)}" data-variant="normal">Normale</button><button class="ghost" data-add="${esc(c.id)}" data-variant="reverse">Reverse</button></div></article>`).join('');
+      <div class="two"><button class="sm" data-add="${esc(c.id)}">Collection</button><button class="sm ghost" data-add="${esc(c.id)}" data-watch="1">Surveiller</button></div></article>`).join('');
   } catch (err) { $('#searchMsg').textContent = 'Erreur : ' + err.message; }
 };
 $('#gSearch').onclick = async (e) => {
   const b = e.target.closest('[data-add]'); if (!b) return;
+  e.stopPropagation();
   const txt = b.textContent; b.disabled = true; b.textContent = 'Ajout…';
   try {
-    const c = await api('/api/cards', { method: 'POST', body: { id: b.dataset.add, variant: b.dataset.variant } });
-    S.cards[K(c)] = c; b.textContent = `${txt} ✓ ×${c.qty}`; render();
+    const c = await api('/api/cards', { method: 'POST', body: { id: b.dataset.add, variant: $('#variant').value, watch: !!b.dataset.watch } });
+    S.cards[K(c)] = c; b.textContent = b.dataset.watch ? 'Surveillée ✓' : `${txt} ✓ ×${c.qty}`; render();
   } catch (err) { b.textContent = 'Erreur : ' + err.message; }
   b.disabled = false;
 };
@@ -412,7 +572,7 @@ $('#dealsImport').onclick = async () => {
   } catch (e) { $('#dealsMsg').textContent = 'Erreur : ' + e.message; }
 };
 
-load().catch((e) => { $('#gCollection').innerHTML = `<div class="empty">Impossible de charger : ${esc(e.message)}</div>`; });
+load().catch((e) => { $('#rows').innerHTML = `<div class="empty">Impossible de charger : ${esc(e.message)}</div>`; });
 setInterval(() => { if (!$('#dlg').open) load().catch(() => {}); }, 60 * 1000); // annonces rafraîchies chaque minute
 }
 </script>

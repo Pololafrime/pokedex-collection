@@ -16,6 +16,8 @@ assert.ok(!matches(dra, 'Dracaufeu VMAX 136/189 reverse'), 'reverse ≠ normale'
 assert.ok(matches({ ...dra, variant: 'reverse' }, 'Dracaufeu VMAX reverse 136'));
 assert.ok(matches({ name: 'Rayquaza ☆', localId: '107' }, 'Rayquaza gold star 107/107 EX Deoxys'));
 assert.ok(matches({ name: 'Pikachu', localId: '025' }, 'pikachu 25/165'), 'zéros en tête ignorés');
+assert.ok(matches({ ...dra, nameEn: 'Charizard VMAX' }, 'Charizard VMAX 136/189 Darkness Ablaze'), 'titre en anglais');
+assert.ok(!matches(dra, 'Dracaufeu VMAX 136/189 PSA 10'), 'carte gradée exclue');
 
 const cm = { trend: 10, avg30: 8, avg7: 9, low: 5, 'trend-holo': 40, 'avg30-holo': 35 };
 assert.strictEqual(pickPrice(cm).ref, 8, 'normale = moyenne 30 j');
@@ -34,6 +36,9 @@ const mock = http.createServer((req, res) => {
   if (req.url === '/') { res.setHeader('Set-Cookie', ['anon_id=1; Path=/', 'access_token_web=abc; Path=/; HttpOnly']); return res.end('<html>'); }
   if (req.url.startsWith('/api/v2/catalog/items')) {
     if (!/access_token_web=abc/.test(req.headers.cookie || '')) { res.statusCode = 401; return res.end('{}'); }
+    if (/Charizard/.test(decodeURIComponent(req.url))) return res.end(JSON.stringify({ items: [
+      { id: 21, title: 'Charizard VMAX reverse 136/189', price: '80', url: 'https://www.vinted.fr/items/21' } ] }));
+    if (global.sold11) return res.end(JSON.stringify({ items: [] }));
     return res.end(JSON.stringify({ items: [
       { id: 11, title: 'Dracaufeu VMAX reverse 136/189', price: { amount: '99.0', currency_code: 'EUR' }, url: 'https://www.vinted.fr/items/11-x', photo: { url: 'https://images1.vinted.net/a.jpg' } },
       { id: 12, title: 'Lot Dracaufeu VMAX reverse', price: '20.0', url: 'https://www.vinted.fr/items/12' },
@@ -46,6 +51,7 @@ const mock = http.createServer((req, res) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'poke-'));
   const env = { ...process.env, PORT: '3917', APP_PASSWORD: 'secret', DATA_FILE: path.join(dir, 'data.json'), TCGDEX_API: `http://127.0.0.1:${mock.address().port}`,
     VINTED_URL: `http://127.0.0.1:${mock.address().port}`, SCAN: 'off' };
+  fs.writeFileSync(path.join(dir, 'data.json'), '{}'); // pour que la sauvegarde du jour ait un fichier à copier
   const srv = spawn(process.execPath, [path.join(__dirname, 'server.js')], { env, stdio: 'inherit' });
   await new Promise((r) => setTimeout(r, 600));
   const auth = { Authorization: 'Basic ' + Buffer.from('moi:secret').toString('base64'), 'Content-Type': 'application/json' };
@@ -79,16 +85,42 @@ const mock = http.createServer((req, res) => {
     [s, b] = await call('/api/deals', { deals: [d1] }); assert.deepStrictEqual([b.count, b.added], [1, 0], 'annonce masquée ne revient pas');
 
     [s] = await call('/api/scan', {}); assert.strictEqual(s, 202);
-    await new Promise((r) => setTimeout(r, 6500));
+    await new Promise((r) => setTimeout(r, 11000));
     [s, b] = await call('/api/state');
     assert.ok(b.scan.ok, 'scan OK : ' + b.scan.error);
     const v11 = b.deals.find((d) => d.url === 'https://www.vinted.fr/items/11-x');
     assert.ok(v11 && v11.price === 99 && v11.cardKey === 'swsh3-136@reverse' && v11.image, 'annonce Vinted reconnue');
     assert.ok(!b.deals.some((d) => /items\/1[23]$/.test(d.url)), 'lot et version normale écartés');
+    assert.ok(b.deals.some((d) => d.url === 'https://www.vinted.fr/items/21'), 'annonce trouvée via le nom anglais');
+    global.sold11 = true;
+    await call('/api/scan', {}); await new Promise((r) => setTimeout(r, 11000));
+    [s, b] = await call('/api/state');
+    assert.ok(!b.deals.some((d) => d.url === 'https://www.vinted.fr/items/11-x'), 'annonce vendue retirée au scan suivant');
+
+    // surveillance sans posséder, cote perso, prix max
+    [s, b] = await call('/api/cards', { id: 'swsh3-136', variant: 'reverse', watch: true });
+    assert.strictEqual(b.qty, 1, 'déjà possédée : surveiller ne change pas la quantité');
+    [s, b] = await call('/api/cards/swsh3-136', { qty: 0, refPerso: '200', maxBuy: 120 }, 'PATCH');
+    assert.deepStrictEqual([b.qty, b.refPerso, b.maxBuy], [0, 200, 120]);
+    [s] = await call('/api/cards/swsh3-136', { refPerso: -5 }, 'PATCH'); assert.strictEqual(s, 400);
+    [s, b] = await call('/api/cards/swsh3-136', { refPerso: '' }, 'PATCH'); assert.strictEqual(b.refPerso, null, 'cote perso effaçable');
+
+    // réglages des frais
+    [s, b] = await call('/api/settings', { shipIn: '4.5' }, 'PATCH'); assert.strictEqual(b.shipIn, 4.5); assert.strictEqual(b.buyFeePct, 5);
+    [s] = await call('/api/settings', { shipIn: '' }, 'PATCH'); assert.strictEqual(s, 400);
+
+    // achats / ventes
+    [s, b] = await call('/api/trades', { label: 'Dracaufeu VMAX', cardKey: 'swsh3-136', buyPrice: 35.2 });
+    const tid = b.id; assert.ok(tid && b.sellPrice === null);
+    [s] = await call('/api/trades', { label: '', buyPrice: 3 }); assert.strictEqual(s, 400);
+    [s, b] = await call('/api/trades/' + tid, { sellPrice: '48', sellFees: '4.4', sellDate: '2026-12-20' }, 'PATCH');
+    assert.strictEqual(+(b.sellPrice - b.sellFees - b.buyPrice).toFixed(2), 8.4);
+    [s] = await call('/api/trades/' + tid, {}, 'DELETE'); [s, b] = await call('/api/state'); assert.strictEqual(b.trades.length, 0);
+    assert.ok(fs.readdirSync(path.join(dir, 'backups')).some((f) => /^data-\d{4}-\d\d-\d\d\.json$/.test(f)), 'sauvegarde du jour créée');
     for (const f of ['/icon.svg', '/icon-180.png', '/apple-touch-icon.png', '/favicon.ico', '/manifest.webmanifest']) {
       const r = await fetch('http://127.0.0.1:3917' + f); assert.strictEqual(r.status, 200, f + ' sans mot de passe');
     }
-    const html = await fetch('http://127.0.0.1:3917/', { headers: auth }); assert.ok((await html.text()).includes('Meilleures annonces'));
+    const html = await fetch('http://127.0.0.1:3917/', { headers: auth }); assert.ok((await html.text()).includes('Meilleures marges'));
     console.log('OK : tous les tests passent');
   } finally { srv.kill(); mock.close(); }
 });

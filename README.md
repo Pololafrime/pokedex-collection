@@ -73,6 +73,13 @@ sudo certbot --nginx -d pokemon.mondomaine.fr
 | `SCAN_MINUTES` | `5` | Intervalle du scan Vinted automatique (doublé à chaque échec, jusqu'à ×12) |
 | `SCAN` | (actif) | `off` pour couper le scan Vinted |
 
+## Achat-revente
+
+- **Marge nette** : chaque annonce affiche ce qu'elle rapporte vraiment (frais Vinted 5 % + 0,70 €, port, commission Cardmarket 5 %), réglable dans « Réglages des frais ». Le top 3 est classé par marge en €, sans les prix suspects.
+- **Surveillance** : « Surveiller » suit une carte sans la posséder (quantité 0). Cote perso et prix d'achat max par carte.
+- **Achats / ventes** : bouton « Acheté » sur une annonce, puis « Vendu… » ; bénéfice et rendement réels.
+- **Sauvegardes** : copie quotidienne de `data.json` dans `backups/` (30 jours). Les suppressions sont tracées dans `journalctl -u pokedex`.
+
 ## Bons plans (Leboncoin / Vinted)
 
 Le serveur scanne **Vinted** tout seul toutes les ~5 min pour chaque favori (API interne du site ; contraire à ses conditions d'utilisation, l'IP du VPS peut être bloquée — l'état s'affiche dans l'onglet Annonces). Leboncoin bloque les serveurs : pas de scan automatique.

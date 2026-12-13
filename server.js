@@ -270,7 +270,8 @@ function parseCatalog(text) {
 }
 async function vintedSearch(text, priceTo) {
   const qs = new URLSearchParams({ search_text: text, order: 'newest_first', ...(priceTo ? { price_to: String(priceTo), currency: 'EUR' } : {}) });
-  const r = await vget(`${VINTED}/catalog?${qs}`, { ...NAV, RSC: '1', Referer: VINTED + '/catalog' });
+  // Page HTML classique : compressée (~550 Ko), alors que la variante RSC arrive non compressée (~2,5 Mo de proxy).
+  const r = await vget(`${VINTED}/catalog?${qs}`, { ...NAV, Referer: VINTED + '/catalog' });
   if (r.status !== 200) throw new Error(`Vinted HTTP ${r.status} (${blocker(r)})${proxyUrl() ? '' : ' — IP du VPS bloquée : configure un proxy'}`);
   db.traffic.searches = (db.traffic.searches || 0) + 1;
   return parseCatalog(r.text);
@@ -280,15 +281,20 @@ const norm = (s) => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCa
 // Bruit : lots, produits scellés, faux, et cartes gradées (leur prix n'a rien à voir avec la cote d'une carte brute).
 const NOISE = /\b(lots?|booster|display|etb|coffret|proxy|fake|custom|classeur|pochette|sleeves?|jumbo|figurine|peluche|replique|reproduction|psa|pca|cgc|bgs|nova|sfg|ccc|collect ?aura|gradee?s?|graded|slab)\b/;
 const nameWords = (name) => norm(name || '').replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length > 2);
-// Une annonce correspond si : tous les mots du nom FR ou EN, pas de bruit, pas un autre numéro, bonne variante.
+// Une annonce correspond si : tous les mots du nom FR ou EN, pas de bruit, bonne variante, et aucun AUTRE numéro de carte.
+// Renvoie false (rejet), 'sure' (numéro présent et identique) ou 'unsure' (aucun numéro dans le titre : à vérifier).
 function matches(card, title) {
   const t = norm(title);
   if (NOISE.test(t)) return false;
   const okName = [card.name, card.nameEn].some((n) => { const w = nameWords(n); return w.length && w.every((x) => t.includes(x)); });
-  if (!okName) return false;
-  const n = parseInt(card.localId, 10), nums = [...t.matchAll(/(\d{1,3})\s*\/\s*\d{1,3}/g)].map((m) => +m[1]);
-  if (!isNaN(n) && nums.length && !nums.includes(n)) return false;
-  return (card.variant === 'reverse') === /\breverse\b/.test(t);
+  if (!okName || (card.variant === 'reverse') !== /\breverse\b/.test(t)) return false;
+  const n = parseInt(card.localId, 10);
+  if (isNaN(n)) return 'unsure';
+  for (const m of t.matchAll(/(\d{1,3})\s*\/\s*(\d{1,3})(?!\d)/g)) // « 12/106 » : numéro et total de l'extension doivent coller
+    if (+m[1] !== n || (card.setTotal && +m[2] !== +card.setTotal)) return false;
+  const nums = [...t.matchAll(/(?<!\d)(\d{1,3})(?!\d)/g)].map((m) => +m[1]); // « svp161 », « 054 »… (les années à 4 chiffres sont ignorées)
+  if (!nums.length) return 'unsure';
+  return nums.includes(n) ? 'sure' : false;
 }
 function toDeal(card, it) {
   const amt = (x) => (x == null ? NaN : +(typeof x === 'object' ? x.amount : x));
@@ -304,7 +310,7 @@ async function scanCard(c) {
   // Une recherche par carte (nom FR) : le trafic du proxy dépend du nombre de recherches, pas du nombre d'annonces.
   const ref = cote(c), priceTo = Math.ceil(Math.max(ref ? ref * 1.5 : 0, c.maxBuy || 0)) || null;
   const items = await vintedSearch(`pokemon ${c.name.replace(/[☆★]/g, '')}${c.variant === 'reverse' ? ' reverse' : ''}`, priceTo);
-  const deals = items.filter((it) => matches(c, it.title)).map((it) => toDeal(c, it)).filter((d) => d.price >= 0);
+  const deals = items.map((it) => [it, matches(c, it.title)]).filter(([, m]) => m).map(([it, m]) => ({ ...toDeal(c, it), unsure: m === 'unsure' })).filter((d) => d.price >= 0);
   const added = mergeDeals(deals);
   // Liste complète (pas tronquée) : une annonce Vinted de cette carte absente des résultats est vendue ou retirée.
   if (items.length < PAGE_SIZE) {

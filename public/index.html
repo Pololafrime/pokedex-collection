@@ -301,7 +301,7 @@ function render() {
   $('#sTotal').textContent = eur(owned.reduce((s, c) => s + (ref(c) || 0) * c.qty, 0));
   $('#sProfit').textContent = sold.length ? sgn(sold.reduce((s, t) => s + tradeProfit(t), 0)) : '–';
   $('#sStock').textContent = stock.length ? eur(stockNet) : '–';
-  $('#sDeals').textContent = deals.filter((x) => x.net > 0 && !x.d.suspect).length;
+  $('#sDeals').textContent = deals.filter((x) => x.net > 0 && !x.d.suspect && !x.d.unsure).length;
   $('#upd').textContent = S.refreshing ? 'Mise à jour des prix en cours…'
     : S.lastRefresh ? 'Prix moyen Cardmarket 30 j · actualisé le ' + new Date(S.lastRefresh).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }) : 'Prix moyen Cardmarket sur 30 jours';
 
@@ -345,7 +345,7 @@ function renderDeals(all) {
   if (sc && sc.favs) $('#scanInfo').textContent += ` · ${S.proxy ? 'via proxy' : 'sans proxy'}${S.engine && S.engine !== 'node' ? ' + empreinte Chrome' : ''} · trafic ce mois ${(tr / 1048576).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Mo`;
   $('#scanInfo').className = sc && sc.ok === false ? 'down' : 'mute';
 
-  const best = all.filter((x) => x.net > 0 && !x.d.suspect).sort((a, b) => b.net - a.net).slice(0, 3);
+  const best = all.filter((x) => x.net > 0 && !x.d.suspect && !x.d.unsure).sort((a, b) => b.net - a.net).slice(0, 3);
   $('#top3').innerHTML = best.map((x) => `<a class="hero" href="${safe(x.d.url)}" target="_blank" rel="noopener">
       <img src="${safe(x.d.image) || (x.c ? img(x.c) : PH)}" alt="" loading="lazy">
       <div><div class="pct">${sgn(x.net)}</div>
@@ -361,7 +361,7 @@ function renderDeals(all) {
     && (!onlyNew || isNew(x.d)) && (!hideSus || !x.d.suspect)).sort(sorts[$('#fSort').value]);
   $('#rows').innerHTML = rows.map((x) => `<div class="row">
       <img src="${safe(x.d.image) || (x.c ? img(x.c) : PH)}" alt="" loading="lazy">
-      <div><a class="t" href="${safe(x.d.url)}" target="_blank" rel="noopener">${isNew(x.d) ? '<span class="new">NOUVEAU</span>' : ''}${x.d.suspect ? '<span class="warn">PRIX SUSPECT</span>' : ''}${x.underMax ? '<span class="okmax">≤ TON MAX</span>' : ''}${esc(x.d.title)}</a>
+      <div><a class="t" href="${safe(x.d.url)}" target="_blank" rel="noopener">${isNew(x.d) ? '<span class="new">NOUVEAU</span>' : ''}${x.d.suspect ? '<span class="warn">PRIX SUSPECT</span>' : ''}${x.d.unsure ? '<span class="warn" title="Le titre ne donne pas le numéro de la carte : vérifie que c\'est bien la bonne">NUMÉRO ?</span>' : ''}${x.underMax ? '<span class="okmax">≤ TON MAX</span>' : ''}${esc(x.d.title)}</a>
         <div class="m">${esc(x.d.site)}${x.d.location ? ' · ' + esc(x.d.location) : ''}${x.c ? ' · ' + esc(label(x.c)) + ' · cote ' + eur(x.r) : ''} · vue ${ago(x.d.firstSeen)}</div>
         ${marginHtml(x)}</div>
       <div class="r"><span class="num">${eur(x.d.price)}</span>${x.d.prevPrice ? `<s class="mute">${eur(x.d.prevPrice)}</s>` : ''}
@@ -389,7 +389,7 @@ function renderTrades() {
 let lastBeep = store.get('lastBeep', new Date().toISOString());
 function notify(deals) {
   const seen = store.get('seenDeals', new Date(0).toISOString());
-  const fresh = deals.filter((x) => x.net > 0 && !x.d.suspect && x.d.firstSeen > seen);
+  const fresh = deals.filter((x) => x.net > 0 && !x.d.suspect && !x.d.unsure && x.d.firstSeen > seen);
   const onTab = !$('#v-annonces').classList.contains('hidden') && document.visibilityState === 'visible';
   if (onTab) store.set('seenDeals', new Date().toISOString());
   const n = onTab ? 0 : fresh.length;

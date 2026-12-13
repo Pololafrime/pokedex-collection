@@ -376,7 +376,16 @@ const enrich = (d) => {
   return { d, c, r, cost, net, roi: net != null ? net / cost : null, gap: r ? (d.price - r) / r : null, underMax: c?.maxBuy != null && d.price <= c.maxBuy };
 };
 const ago = (iso) => { const h = (Date.now() - Date.parse(iso)) / 36e5; return h < 1 / 60 ? 'à l\'instant' : h < 1 ? `il y a ${Math.round(h * 60)} min` : h < 24 ? `il y a ${Math.floor(h)} h` : `il y a ${Math.floor(h / 24)} j`; };
-const isNew = (d) => Date.now() - Date.parse(d.firstSeen) < 864e5;
+// « NOUVEAU » : annonce de moins de 24 h que tu n'as pas encore survolée (ou touchée sur mobile).
+const seenUrls = new Set(store.get('seenUrls', []));
+const isNew = (d) => Date.now() - Date.parse(d.firstSeen) < 864e5 && !seenUrls.has(d.url);
+function markSeen(e) {
+  const el = e.target.closest?.('.row, .hero'), a = el && (el.matches('a') ? el : el.querySelector('a.t'));
+  if (!a || seenUrls.has(a.href)) return;
+  seenUrls.add(a.href); store.set('seenUrls', [...seenUrls].slice(-3000));
+  el.querySelectorAll('.new').forEach((b) => b.remove());
+}
+['mouseover', 'touchstart'].forEach((ev) => document.addEventListener(ev, markSeen, { passive: true }));
 const tradeProfit = (t) => t.sellPrice == null ? null : t.sellPrice - (t.sellFees || 0) - t.buyPrice;
 
 function links(c, pct = +$('#pct').value) {

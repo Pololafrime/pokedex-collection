@@ -129,26 +129,71 @@ function mergeDeals(list, now = Date.now()) {
 // ---------- scan Vinted automatique (API interne du site, comme son propre front) ----------
 const VINTED = process.env.VINTED_URL || 'https://www.vinted.fr';
 const SCAN_MINUTES = Math.max(+process.env.SCAN_MINUTES || 5, 2);
-const PER_PAGE = 96;
+const PER_PAGE = 40; // les plus récentes suffisent avec un scan toutes les 5 min, et ça économise le trafic du proxy
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-const H = { 'User-Agent': UA, 'Accept-Language': 'fr-FR,fr;q=0.9' };
+const H = { 'User-Agent': UA, 'Accept-Language': 'fr-FR,fr;q=0.9', 'Accept-Encoding': 'gzip, deflate, br' };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Proxy (résidentiel/ISP) pour Vinted : http://user:pass@hôte:port dans VINTED_PROXY ou le fichier .vinted-proxy (jamais exposé par l'API).
+const PROXY_FILE = path.join(__dirname, '.vinted-proxy');
+const proxyUrl = () => process.env.VINTED_PROXY || (fs.existsSync(PROXY_FILE) ? fs.readFileSync(PROXY_FILE, 'utf8').trim() : '');
 let vintedCookie = null;
 
+// GET sans dépendance : en direct, ou via tunnel CONNECT si un proxy est configuré. Réponse décompressée.
+function httpGet(target, headers) {
+  const zlib = require('zlib');
+  const u = new URL(target), secure = u.protocol === 'https:', mod = secure ? require('https') : http;
+  const px = proxyUrl() ? new URL(proxyUrl()) : null;
+  return new Promise((ok, ko) => {
+    const go = (socket) => {
+      const req = mod.request({ host: u.hostname, port: u.port || (secure ? 443 : 80), path: u.pathname + u.search, headers, servername: u.hostname,
+        ...(socket ? { createConnection: () => socket, agent: false } : {}), timeout: 30000 }, (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => {
+          const raw = Buffer.concat(chunks), enc = res.headers['content-encoding'];
+          try {
+            const body = enc === 'gzip' ? zlib.gunzipSync(raw) : enc === 'br' ? zlib.brotliDecompressSync(raw) : enc === 'deflate' ? zlib.inflateSync(raw) : raw;
+            ok({ status: res.statusCode, headers: res.headers, bytes: raw.length, text: body.toString('utf8') });
+          } catch (e) { ko(new Error('réponse illisible : ' + e.message)); }
+        });
+      });
+      req.on('timeout', () => req.destroy(new Error('délai dépassé')));
+      req.on('error', ko);
+      req.end();
+    };
+    if (!px) return go(null);
+    const auth = px.username ? { 'Proxy-Authorization': 'Basic ' + Buffer.from(decodeURIComponent(px.username) + ':' + decodeURIComponent(px.password)).toString('base64') } : {};
+    const port = u.port || (secure ? 443 : 80);
+    const c = http.request({ host: px.hostname, port: px.port || 80, method: 'CONNECT', path: `${u.hostname}:${port}`, headers: { Host: `${u.hostname}:${port}`, ...auth }, timeout: 30000 });
+    c.on('connect', (res, socket) => res.statusCode === 200 ? go(socket) : (socket.destroy(), ko(new Error(`proxy refusé (HTTP ${res.statusCode}) — identifiants ou crédit épuisé ?`))));
+    c.on('timeout', () => c.destroy(new Error('proxy : délai dépassé')));
+    c.on('error', (e) => ko(new Error('proxy injoignable : ' + e.message)));
+    c.end();
+  });
+}
+// Trafic consommé ce mois (pour suivre le coût d'un proxy facturé au Go).
+function countBytes(n) {
+  const month = new Date().toLocaleDateString('sv').slice(0, 7);
+  const t = db.traffic && db.traffic.month === month ? db.traffic : (db.traffic = { month, bytes: 0 });
+  t.bytes += n;
+}
+async function vget(target, headers) { const r = await httpGet(target, headers); countBytes(r.bytes); return r; }
+
 async function vintedSession() {
-  const r = await fetch(VINTED + '/', { headers: H });
-  const raw = r.headers.getSetCookie?.() ?? (r.headers.get('set-cookie') || '').split(/,(?=\s*[\w.-]+=)/);
+  const r = await vget(VINTED + '/', H);
+  const raw = [].concat(r.headers['set-cookie'] || []);
   vintedCookie = raw.map((c) => c.split(';')[0].trim()).filter(Boolean).join('; ');
-  if (!/access_token_web=/.test(vintedCookie)) throw new Error(`Vinted refuse la session (HTTP ${r.status}) — IP du VPS probablement bloquée`);
+  if (!/access_token_web=/.test(vintedCookie))
+    throw new Error(`Vinted refuse la session (HTTP ${r.status}) — ${proxyUrl() ? 'le proxy est bloqué lui aussi' : 'IP du VPS bloquée : configure un proxy'}`);
 }
 async function vintedSearch(text, priceTo) {
   if (!vintedCookie) await vintedSession();
   const qs = new URLSearchParams({ search_text: text, order: 'newest_first', per_page: String(PER_PAGE), ...(priceTo ? { price_to: String(priceTo), currency: 'EUR' } : {}) });
   for (let i = 0; i < 2; i++) {
-    const r = await fetch(`${VINTED}/api/v2/catalog/items?${qs}`, { headers: { ...H, Accept: 'application/json', Cookie: vintedCookie } });
+    const r = await vget(`${VINTED}/api/v2/catalog/items?${qs}`, { ...H, Accept: 'application/json', Cookie: vintedCookie });
     if (r.status === 401 && i === 0) { await vintedSession(); continue; } // session expirée
-    if (!r.ok) throw new Error(`Vinted HTTP ${r.status}`);
-    return (await r.json()).items || [];
+    if (r.status !== 200) throw new Error(`Vinted HTTP ${r.status}`);
+    return JSON.parse(r.text).items || [];
   }
   return [];
 }
@@ -267,7 +312,7 @@ async function handle(req, res) {
     return send(res, 200, fs.readFileSync(INDEX), 'text/html; charset=utf-8');
 
   if (req.method === 'GET' && p === '/api/state')
-    return send(res, 200, { ...db, refreshing, scanning });
+    return send(res, 200, { ...db, refreshing, scanning, proxy: !!proxyUrl() });
 
   // Liste surveillée (favoris), aussi utilisable par un scan externe.
   if (req.method === 'GET' && p === '/api/watchlist')

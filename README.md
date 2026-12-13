@@ -11,7 +11,7 @@ Ta collection de cartes (en français), avec la cote Cardmarket actualisée auto
 ```bash
 APP_PASSWORD=monmotdepasse node server.js
 # puis ouvre http://127.0.0.1:3000
-node test.js   # auto-test
+node test.js && node test-proxy.js   # auto-tests
 ```
 
 ## Installer sur le VPS (Debian/Ubuntu)
@@ -72,6 +72,7 @@ sudo certbot --nginx -d pokemon.mondomaine.fr
 | `DATA_FILE` | `./data.json` | Emplacement des données |
 | `SCAN_MINUTES` | `5` | Intervalle du scan Vinted automatique (doublé à chaque échec, jusqu'à ×12) |
 | `SCAN` | (actif) | `off` pour couper le scan Vinted |
+| `VINTED_PROXY` | (aucun) | Proxy pour Vinted, `http://login:motdepasse@hôte:port` — ou fichier `.vinted-proxy` (non versionné), relu à chaque scan |
 
 ## Achat-revente
 

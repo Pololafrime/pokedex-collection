@@ -336,6 +336,8 @@ function renderDeals(all) {
     : !sc.favs ? 'Scan Vinted : surveille au moins une carte pour lancer la recherche.'
     : sc.ok ? `Vinted scanné ${ago(sc.lastRun)} · ${sc.favs} carte(s) surveillée(s) · prochain scan ${new Date(sc.nextRun).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`
     : `⚠️ Scan Vinted en échec : ${sc.error}`;
+  const tr = S.traffic && S.traffic.month === today().slice(0, 7) ? S.traffic.bytes : 0;
+  if (sc && sc.favs) $('#scanInfo').textContent += ` · ${S.proxy ? 'via proxy' : 'sans proxy'} · trafic ce mois ${(tr / 1048576).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Mo`;
   $('#scanInfo').className = sc && sc.ok === false ? 'down' : 'mute';
 
   const best = all.filter((x) => x.net > 0 && !x.d.suspect).sort((a, b) => b.net - a.net).slice(0, 3);

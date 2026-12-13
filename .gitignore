@@ -3,3 +3,4 @@ data.json.tmp
 .password
 node_modules/
 backups/
+.vinted-proxy

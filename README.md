@@ -4,7 +4,7 @@ Ta collection de cartes (en français), avec la cote Cardmarket actualisée auto
 
 - Prix : API gratuite TCGdex (cote Cardmarket en €, actualisée chaque jour par Cardmarket). Le serveur relit les prix toutes les 12 h et garde un point d'historique par jour.
 - Données : un seul fichier `data.json` à côté de `server.js`. **Sauvegarde-le.**
-- Accès protégé par mot de passe (le nom d'utilisateur n'a pas d'importance).
+- Mot de passe optionnel (`APP_PASSWORD`) : sans lui, l'appli est ouverte à tous.
 
 ## Tester en local
 
@@ -66,7 +66,7 @@ sudo certbot --nginx -d pokemon.mondomaine.fr
 
 | Variable | Défaut | Rôle |
 |---|---|---|
-| `APP_PASSWORD` | (obligatoire, ou fichier `.password`) | Mot de passe d'accès |
+| `APP_PASSWORD` | (aucun) | Mot de passe d'accès, optionnel (ou fichier `.password`). Sans lui, l'appli est ouverte à tous |
 | `PORT` / `HOST` | `3000` / `127.0.0.1` | Écoute |
 | `REFRESH_HOURS` | `12` | Fréquence d'actualisation des prix |
 | `DATA_FILE` | `./data.json` | Emplacement des données |

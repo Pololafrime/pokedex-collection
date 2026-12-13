@@ -118,6 +118,7 @@ const readBody = (req) => new Promise((ok, ko) => {
   req.on('end', () => { try { ok(s ? JSON.parse(s) : {}); } catch { ko(new Error('JSON invalide')); } });
 });
 const authOk = (req) => {
+  if (!PASSWORD) return true; // pas de mot de passe défini = appli ouverte (choix assumé)
   const [, b64] = (req.headers.authorization || '').split(' ');
   const pass = Buffer.from(b64 || '', 'base64').toString().split(':').slice(1).join(':');
   const a = crypto.createHash('sha256').update(pass).digest();
@@ -238,7 +239,7 @@ async function handle(req, res) {
 }
 
 if (require.main === module) {
-  if (!PASSWORD) { console.error('Définis APP_PASSWORD ou crée un fichier .password à côté de server.js'); process.exit(1); }
+  if (!PASSWORD) console.warn('Aucun mot de passe : appli accessible à tous (APP_PASSWORD ou .password pour en remettre un).');
   http.createServer((req, res) => handle(req, res).catch((e) => { console.error(e); send(res, 502, { error: e.message }); }))
     .listen(PORT, HOST, () => console.log(`Collection Pokémon sur http://${HOST}:${PORT}`));
   const stale = Object.values(db.cards).some((c) => c.price && c.price.ref == null); // données d'avant la v2 des prix

@@ -643,7 +643,7 @@ async function handle(req, res) {
     return res.end(fs.readFileSync(path.join(__dirname, 'public', STATIC_FILE[sp] || sp)));
   }
   const U = users(), accounts = !!(U && Object.keys(U).length);
-  if (accounts && sp === '/login' && req.method === 'GET') return send(res, 200, fs.readFileSync(path.join(__dirname, 'public', 'login.html')), 'text/html; charset=utf-8');
+  if (accounts && sp === '/login' && req.method === 'GET') return send(res, 200, fs.readFileSync(path.join(__dirname, 'public', 'connexion.html')), 'text/html; charset=utf-8');
   if (accounts && sp === '/api/login' && req.method === 'POST') {
     const b = await readBody(req), name = str(b.name, 40).trim().toLowerCase();
     if (!checkPassword(U[name], b.password)) { await sleep(800); console.log('connexion refusée', name, 'depuis', who(req)); return send(res, 401, { error: 'identifiant ou mot de passe incorrect' }); }

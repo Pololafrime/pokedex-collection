@@ -38,6 +38,17 @@ const card = (lang) => ({ id: 'swsh3-136', localId: '136', name: lang === 'fr' ?
 const mock = http.createServer((req, res) => {
   res.setHeader('Content-Type', 'application/json');
   if (req.url.startsWith('/fr/cards?name=')) return res.end(JSON.stringify([{ id: 'swsh3-136', localId: '136', name: 'Dracaufeu VMAX' }]));
+  if (req.url === '/fr/cards' || req.url === '/en/cards') // liste complète pour l'index du flux
+    return res.end(JSON.stringify([{ id: 'swsh3-136', localId: '136', name: req.url.startsWith('/fr') ? 'Dracaufeu VMAX' : 'Charizard VMAX' }, { id: 'base1-4', localId: '4', name: 'Dracaufeu' }]));
+  if (/^\/catalog\?search_text=pokemon&/.test(req.url)) { // flux : dernières annonces Pokémon
+    res.setHeader('Content-Type', 'text/x-component');
+    const feed = [{ id: 31, title: 'Carte Pokémon Charizard VMAX 136/189 Darkness Ablaze', price: { amount: '40' }, url: '/items/31' },
+      { id: 32, title: 'Dracaufeu VMAX 136/189', price: { amount: '99' }, url: '/items/32' },
+      { id: 33, title: 'Pikachu 25/165', price: { amount: '1' }, url: '/items/33' },
+      { id: 34, title: 'Lot Dracaufeu VMAX 136/189', price: { amount: '5' }, url: '/items/34' },
+      { id: 35, title: 'Dracaufeu VMAX 136/200', price: { amount: '5' }, url: '/items/35' }];
+    return res.end(feed.map((it, i) => `${i}:{"productItem":${JSON.stringify(it)}}`).join('\n'));
+  }
   if (req.url.startsWith('/catalog?')) { // page de recherche Vinted (flux RSC avec des objets productItem)
     global.vintedCalls = (global.vintedCalls || 0) + 1;
     if (global.vintedCalls > 1) global.cookieBack = /datadome=dd1/.test(req.headers.cookie || '');
@@ -118,6 +129,19 @@ const mock = http.createServer((req, res) => {
     [s, b] = await call('/api/settings', { shipIn: '4.5', scanMinutes: 20 }, 'PATCH'); assert.strictEqual(b.shipIn, 4.5); assert.strictEqual(b.scanMinutes, 20); assert.strictEqual(b.buyFeePct, 5);
     [s] = await call('/api/settings', { scanMinutes: 1 }, 'PATCH'); assert.strictEqual(s, 400, 'intervalle minimum 2 min');
     [s] = await call('/api/settings', { shipIn: '' }, 'PATCH'); assert.strictEqual(s, 400);
+
+    // flux : toutes les nouvelles annonces
+    [s, b] = await call('/api/settings', { feedOn: true, feedMinutes: 30 }, 'PATCH'); assert.strictEqual(b.feedOn, true);
+    await new Promise((r) => setTimeout(r, 3000));
+    [s, b] = await call('/api/state');
+    assert.ok(b.feed.ok, 'flux OK : ' + b.feed.error);
+    assert.deepStrictEqual([b.feed.read, b.feed.identified, b.feed.added], [5, 2, 1], 'flux : 5 lues, 2 reconnues (nom EN compris), 1 rentable');
+    const fx = b.deals.find((d) => d.source === 'flux');
+    assert.ok(fx && fx.url === 'https://www.vinted.fr/items/31' && fx.card.name === 'Dracaufeu VMAX' && fx.card.price.ref === 100, 'carte du flux identifiée avec sa cote');
+    assert.ok(!('feedSeen' in b), 'liste interne du flux non exposée');
+    await call('/api/feed', {}); await new Promise((r) => setTimeout(r, 1500));
+    [s, b] = await call('/api/state'); assert.strictEqual(b.feed.read, 0, 'annonces déjà lues non retraitées');
+    [s] = await call('/api/settings', { feedMinutes: 0 }, 'PATCH'); assert.strictEqual(s, 400);
 
     // achats / ventes
     [s, b] = await call('/api/trades', { label: 'Dracaufeu VMAX', cardKey: 'swsh3-136', buyPrice: 35.2 });

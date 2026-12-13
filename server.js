@@ -16,7 +16,7 @@ const REFRESH_HOURS = Math.min(+process.env.REFRESH_HOURS || 12, 500); // setInt
 const DEAL_TTL_DAYS = +process.env.DEAL_TTL_DAYS || 3; // annonce absente des scans depuis N jours = vendue/retirée
 
 // Frais par défaut (modifiables dans la page) : Vinted 5 % + 0,70 € côté acheteur, Cardmarket 5 % côté vendeur.
-const DEFAULT_SETTINGS = { buyFeePct: 5, buyFeeFixed: 0.7, shipIn: 3, sellFeePct: 5, shipOut: 2, scanMinutes: Math.max(+process.env.SCAN_MINUTES || 15, 2) };
+const DEFAULT_SETTINGS = { buyFeePct: 5, buyFeeFixed: 0.7, shipIn: 3, sellFeePct: 5, shipOut: 2, scanMinutes: Math.max(+process.env.SCAN_MINUTES || 15, 2), feedOn: false, feedMinutes: 3 };
 
 // ---------- stockage ----------
 let db = { cards: {}, deals: [], hidden: [], trades: [], settings: { ...DEFAULT_SETTINGS }, lastRefresh: null };
@@ -210,7 +210,9 @@ function curlGet(bin, target, headers) {
   });
 }
 const engine = () => { const b = curlBin(); return b ? path.basename(b) : 'node'; };
-async function vget(target, headers) {
+let vq = Promise.resolve();
+function vget(target, headers) { const p = vq.then(() => vgetNow(target, headers)); vq = p.catch(() => {}); return p; }
+async function vgetNow(target, headers) {
   const b = curlBin();
   if (b) { const r = await curlGet(b, target, headers); countBytes(r.bytes); return r; }
   // Client Node de secours : redirections et cookies gérés ici.
@@ -344,8 +346,93 @@ async function scanVinted() {
   scanTimer = setTimeout(scanVinted, wait);
 }
 
+// ---------- flux : toutes les nouvelles annonces Pokémon ----------
+// Index local de toutes les cartes (TCGdex FR + EN, appel direct sans proxy), rafraîchi chaque jour : numéro → cartes.
+let cardIndex = null, cardIndexAt = 0;
+async function getIndex() {
+  if (cardIndex && Date.now() - cardIndexAt < 864e5) return cardIndex;
+  const [fr, en] = await Promise.all([tcg('/fr/cards'), tcg('/en/cards').catch(() => [])]);
+  const enName = new Map(en.map((c) => [c.id, c.name]));
+  const idx = new Map();
+  for (const c of fr) {
+    const n = parseInt(c.localId, 10); if (isNaN(n)) continue;
+    if (!idx.has(n)) idx.set(n, []);
+    idx.get(n).push({ id: c.id, name: c.name, nameEn: enName.get(c.id) || null });
+  }
+  cardIndex = idx; cardIndexAt = Date.now();
+  return idx;
+}
+const fullCache = new Map(); // id → fiche complète (prix compris), 12 h
+async function fullCard(id) {
+  const hit = fullCache.get(id);
+  if (hit && Date.now() - hit.at < 432e5) return hit.card;
+  const card = await fetchCard(id);
+  fullCache.set(id, { card, at: Date.now() });
+  if (fullCache.size > 5000) fullCache.delete(fullCache.keys().next().value);
+  return card;
+}
+// Identifie la carte d'une annonce : il faut un « numéro/total » ET le nom (FR ou EN) dans le titre.
+async function identify(title) {
+  const t = norm(title);
+  if (NOISE.test(t)) return null;
+  const idx = await getIndex();
+  for (const m of t.matchAll(/(?<!\d)(\d{1,3})\s*\/\s*(\d{1,3})(?!\d)/g)) {
+    const n = +m[1], total = +m[2];
+    const named = (idx.get(n) || []).filter((c) => [c.name, c.nameEn].some((x) => { const w = nameWords(x); return w.length && w.every((y) => t.includes(y)); }));
+    const found = [];
+    for (const c of named.slice(0, 8)) { const f = await fullCard(c.id).catch(() => null); if (f && +f.setTotal === total) found.push(f); }
+    if (found.length) {
+      const f = found[0], variant = /\breverse\b/.test(t) ? 'reverse' : 'normal', price = pickPrice(f.cm, variant, f.variants);
+      if (!price) return null;
+      return { id: f.id, key: keyOf(f.id, variant), variant, name: f.name, nameEn: f.nameEn, localId: f.localId, setName: f.setName,
+        setTotal: f.setTotal, image: f.image, price, unsure: found.length > 1 }; // plusieurs rééditions possibles
+    }
+  }
+  return null;
+}
+const netMargin = (ref, price, fee) => { const s = db.settings; return ref * (1 - s.sellFeePct / 100) - s.shipOut - (price + (fee ?? price * s.buyFeePct / 100 + s.buyFeeFixed) + s.shipIn); };
+
+let feedTimer = null, feeding = false;
+async function scanFeed() {
+  if (feeding) return;
+  feeding = true; clearTimeout(feedTimer);
+  const st = db.feed = { ...(db.feed || {}), lastRun: new Date().toISOString() };
+  try {
+    if (!db.settings.feedOn) { st.ok = null; return; }
+    const seen = new Set(db.feedSeen || []);
+    const items = await vintedSearch('pokemon', null);
+    const fresh = items.filter((it) => !seen.has(String(it.id)));
+    // Aucune annonce déjà vue dans la page : des annonces ont pu passer entre deux lectures → intervalle trop long.
+    st.saturated = seen.size > 0 && fresh.length === items.length && items.length >= PAGE_SIZE;
+    let identified = 0, kept = [];
+    for (const it of fresh) {
+      const card = await identify(String(it.title || '')).catch(() => null);
+      if (!card) continue;
+      identified++;
+      const d = toDeal({ ...card, key: card.key }, it);
+      if (netMargin(card.price.ref, d.price, d.fee) > 0) kept.push({ ...d, source: 'flux', unsure: card.unsure, card });
+    }
+    const added = mergeDeals(kept);
+    db.feedSeen = [...items.map((it) => String(it.id)), ...db.feedSeen || []].filter((v, i, a) => a.indexOf(v) === i).slice(0, 3000);
+    Object.assign(st, { ok: true, error: null, backoff: 1, read: fresh.length, identified, added });
+    st.totals = { read: (st.totals?.read || 0) + fresh.length, identified: (st.totals?.identified || 0) + identified, added: (st.totals?.added || 0) + added };
+  } catch (e) {
+    jar.clear(); try { fs.unlinkSync(CURL_JAR); } catch {}
+    Object.assign(st, { ok: false, error: e.message, backoff: Math.min((st.backoff || 1) * 2, 12) });
+    console.warn('flux Vinted', e.message);
+  } finally {
+    const wait = db.settings.feedMinutes * (st.backoff || 1) * 6e4 * (0.85 + Math.random() * 0.3);
+    st.nextRun = db.settings.feedOn ? new Date(Date.now() + wait).toISOString() : null;
+    // Les annonces du flux ne sont vues qu'une fois : elles expirent au bout de 24 h.
+    db.deals = db.deals.filter((d) => d.source !== 'flux' || Date.now() - Date.parse(d.firstSeen) < 864e5);
+    save();
+    feeding = false;
+    feedTimer = setTimeout(scanFeed, db.settings.feedOn ? wait : 6e4);
+  }
+}
+
 // ---------- HTTP ----------
-const send = (res, code, body, type = 'application/json; charset=utf-8') => {
+const send =(res, code, body, type = 'application/json; charset=utf-8') => {
   res.writeHead(code, { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff' });
   res.end(type.startsWith('application/json') ? JSON.stringify(body) : body);
 };
@@ -393,7 +480,7 @@ async function handle(req, res) {
     return send(res, 200, fs.readFileSync(INDEX), 'text/html; charset=utf-8');
 
   if (req.method === 'GET' && p === '/api/state')
-    return send(res, 200, { ...db, refreshing, scanning, proxy: !!proxyUrl(), engine: engine() });
+    return send(res, 200, { ...db, feedSeen: undefined, refreshing, scanning, feeding, proxy: !!proxyUrl(), engine: engine() });
 
   // Liste surveillée (favoris), aussi utilisable par un scan externe.
   if (req.method === 'GET' && p === '/api/watchlist')
@@ -455,9 +542,11 @@ async function handle(req, res) {
   if (req.method === 'PATCH' && p === '/api/settings') {
     const b = await readBody(req);
     for (const k of Object.keys(DEFAULT_SETTINGS)) if (k in b) {
-      const v = money(b[k]); if (v == null || v > 1000 || (k === 'scanMinutes' && v < 2)) return send(res, 400, { error: k + ' invalide' }); db.settings[k] = v;
+      if (k === 'feedOn') { db.settings.feedOn = b.feedOn === true || b.feedOn === 'on' || b.feedOn === 'true'; continue; }
+      const v = money(b[k]); if (v == null || v > 1000 || (k === 'scanMinutes' && v < 2) || (k === 'feedMinutes' && v < 1)) return send(res, 400, { error: k + ' invalide' }); db.settings[k] = v;
     }
     save();
+    if ('feedOn' in b || 'feedMinutes' in b) { clearTimeout(feedTimer); feedTimer = setTimeout(scanFeed, 1000); } // appliquer tout de suite
     return send(res, 200, db.settings);
   }
 
@@ -521,6 +610,7 @@ async function handle(req, res) {
   }
 
   if (req.method === 'POST' && p === '/api/scan') { scanVinted(); return send(res, 202, { started: true }); }
+  if (req.method === 'POST' && p === '/api/feed') { scanFeed(); return send(res, 202, { started: true }); }
 
   if (req.method === 'POST' && p === '/api/deals/hide') {
     const u = httpsUrl((await readBody(req)).url);
@@ -542,8 +632,8 @@ if (require.main === module) {
   const due = stale || !db.lastRefresh || Date.now() - Date.parse(db.lastRefresh) > REFRESH_HOURS * 36e5;
   if (due) setTimeout(refreshAll, 5000);
   setInterval(refreshAll, REFRESH_HOURS * 36e5);
-  if (process.env.SCAN !== 'off') scanTimer = setTimeout(scanVinted, 15000);
+  if (process.env.SCAN !== 'off') { scanTimer = setTimeout(scanVinted, 15000); feedTimer = setTimeout(scanFeed, 25000); }
   backup(); setInterval(backup, 36e5);
 }
 
-module.exports = { pickPrice, applyPrice, mergeDeals, matches, parseCatalog, _db: () => db };
+module.exports = { pickPrice, applyPrice, mergeDeals, matches, parseCatalog, identify, _db: () => db };

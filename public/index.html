@@ -123,7 +123,8 @@ summary{cursor:pointer;font-weight:600;min-height:48px;display:flex;align-items:
       <h2 style="font-size:32px">Meilleures marges</h2>
       <span class="bar" style="margin:0"><span id="scanInfo" class="mute"></span><button class="ghost" id="scanNow">Scanner maintenant</button></span>
     </div>
-    <p class="mute" style="margin:-8px 0 0" id="feeLine"></p>
+    <p class="mute" style="margin:-8px 0 4px" id="feedInfo"></p>
+    <p class="mute" style="margin:0" id="feeLine"></p>
     <div class="top3" id="top3"></div>
 
     <div class="bar">
@@ -145,7 +146,9 @@ summary{cursor:pointer;font-weight:600;min-height:48px;display:flex;align-items:
         <label>Port à l'achat (€)<input name="shipIn" type="number" step="0.01" min="0"></label>
         <label>Commission revente Cardmarket (%)<input name="sellFeePct" type="number" step="0.1" min="0"></label>
         <label>Port à la revente (€)<input name="shipOut" type="number" step="0.01" min="0"></label>
-        <label>Scan Vinted toutes les (min)<input name="scanMinutes" type="number" step="1" min="2"></label>
+        <label>Scan des cartes surveillées toutes les (min)<input name="scanMinutes" type="number" step="1" min="2"></label>
+        <label>Flux : toutes les nouvelles annonces<span><input name="feedOn" type="checkbox" style="min-height:0;width:22px;height:22px;vertical-align:middle"> activé</span></label>
+        <label>Lecture du flux toutes les (min)<input name="feedMinutes" type="number" step="1" min="1"></label>
       </form>
       <p class="mute" id="trafficEst"></p>
       <p class="mute msg" id="feesMsg" role="status"></p>
@@ -262,7 +265,7 @@ const fee = () => S.settings;
 const buyCost = (p, f) => p + (f ?? p * fee().buyFeePct / 100 + fee().buyFeeFixed) + fee().shipIn; // prix payé tout compris (frais Vinted réels si connus)
 const resaleNet = (c) => { const r = ref(c); return r == null ? null : r * (1 - fee().sellFeePct / 100) - fee().shipOut; }; // encaissé à la revente
 const enrich = (d) => {
-  const c = d.cardKey && S.cards[d.cardKey], r = ref(c), cost = buyCost(d.price, d.fee), net = c && r != null ? resaleNet(c) - cost : null;
+  const c = (d.cardKey && S.cards[d.cardKey]) || d.card, r = ref(c), cost = buyCost(d.price, d.fee), net = c && r != null ? resaleNet(c) - cost : null;
   return { d, c, r, cost, net, roi: net != null ? net / cost : null, gap: r ? (d.price - r) / r : null, underMax: c?.maxBuy != null && d.price <= c.maxBuy };
 };
 const ago = (iso) => { const h = (Date.now() - Date.parse(iso)) / 36e5; return h < 1 / 60 ? 'à l\'instant' : h < 1 ? `il y a ${Math.round(h * 60)} min` : h < 24 ? `il y a ${Math.floor(h)} h` : `il y a ${Math.floor(h / 24)} j`; };
@@ -315,14 +318,14 @@ function render() {
   $('#cardNames').innerHTML = cards.map((c) => `<option value="${esc(label(c))}">`).join('');
 
   const sel = $('#fCard'), cur = sel.value;
-  sel.innerHTML = '<option value="">Toutes les cartes</option>' + [...new Set(S.deals.map((d) => d.cardKey).filter((k) => S.cards[k]))]
-    .map((k) => `<option value="${esc(k)}"${k === cur ? ' selected' : ''}>${esc(label(S.cards[k]))}</option>`).join('');
+  const names = new Map(S.deals.map((d) => [d.cardKey, S.cards[d.cardKey] || d.card]).filter(([k, c]) => k && c));
+  sel.innerHTML = '<option value="">Toutes les cartes</option>' + [...names].map(([k, c]) => `<option value="${esc(k)}"${k === cur ? ' selected' : ''}>${esc(label(c))}</option>`).join('');
   const fe = $('#fees');
-  for (const [k, v] of Object.entries(fee())) if (fe.elements[k] && document.activeElement !== fe.elements[k]) fe.elements[k].value = v;
+  for (const [k, v] of Object.entries(fee())) if (fe.elements[k] && document.activeElement !== fe.elements[k]) fe.elements[k][fe.elements[k].type === 'checkbox' ? 'checked' : 'value'] = v;
   $('#feeLine').textContent = `Marge nette = cote × (1 − ${fee().sellFeePct} % commission) − ${eur(fee().shipOut)} de port à la revente, moins le prix payé + frais Vinted (réels quand Vinted les affiche, sinon ${fee().buyFeePct} % + ${eur(fee().buyFeeFixed)}) + ${eur(fee().shipIn)} de port.`;
   const T = S.traffic && S.traffic.month === today().slice(0, 7) ? S.traffic : null, favs = Object.values(S.cards).filter((c) => c.fav).length;
   const per = T && T.searches ? T.bytes / T.searches : 550e3; // ~550 Ko par recherche mesurés sur vinted.fr
-  $('#trafficEst').textContent = `Estimation : ${favs} carte(s) surveillée(s) × une recherche toutes les ${fee().scanMinutes} min ≈ ${(per * favs * 43200 / fee().scanMinutes / 1e9).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Go de proxy par mois (${T && T.searches ? 'moyenne mesurée : ' + Math.round(per / 1e3) + ' Ko par recherche' : 'environ 550 Ko par recherche'}).`;
+  $('#trafficEst').textContent = `Estimation : ${favs} carte(s) surveillée(s) × une recherche toutes les ${fee().scanMinutes} min ${fee().feedOn ? ` + flux toutes les ${fee().feedMinutes} min` : ''} ≈ ${(per * (favs * 43200 / fee().scanMinutes + (fee().feedOn ? 43200 / fee().feedMinutes : 0)) / 1e9).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Go de proxy par mois (${T && T.searches ? 'moyenne mesurée : ' + Math.round(per / 1e3) + ' Ko par recherche' : 'environ 550 Ko par recherche'}).`;
   renderDeals(deals);
   renderTrades();
   notify(deals);
@@ -345,6 +348,13 @@ function renderDeals(all) {
   if (sc && sc.favs) $('#scanInfo').textContent += ` · ${S.proxy ? 'via proxy' : 'sans proxy'}${S.engine && S.engine !== 'node' ? ' + empreinte Chrome' : ''} · trafic ce mois ${(tr / 1048576).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Mo`;
   $('#scanInfo').className = sc && sc.ok === false ? 'down' : 'mute';
 
+  const fd = S.feed;
+  $('#feedInfo').textContent = !fee().feedOn ? 'Flux « toutes les nouvelles annonces » désactivé (à activer dans Réglages des frais).'
+    : S.feeding ? 'Flux : lecture des nouvelles annonces…'
+    : !fd || fd.ok == null ? 'Flux activé : première lecture dans quelques secondes.'
+    : fd.ok ? `Flux lu ${ago(fd.lastRun)} : ${fd.read} nouvelle(s) annonce(s), ${fd.identified} carte(s) reconnue(s), ${fd.added} rentable(s)${fd.totals ? ` · depuis le début : ${fd.totals.read} lues, ${fd.totals.identified} reconnues, ${fd.totals.added} rentables` : ''}${fd.saturated ? ' · ⚠️ des annonces ont pu passer entre deux lectures : réduis l\'intervalle du flux' : ''}`
+    : `⚠️ Flux en échec : ${fd.error}`;
+  $('#feedInfo').className = fd && (fd.ok === false || fd.saturated) && fee().feedOn ? 'down' : 'mute';
   const best = all.filter((x) => x.net > 0 && !x.d.suspect && !x.d.unsure).sort((a, b) => b.net - a.net).slice(0, 3);
   $('#top3').innerHTML = best.map((x) => `<a class="hero" href="${safe(x.d.url)}" target="_blank" rel="noopener">
       <img src="${safe(x.d.image) || (x.c ? img(x.c) : PH)}" alt="" loading="lazy">
@@ -361,11 +371,11 @@ function renderDeals(all) {
     && (!onlyNew || isNew(x.d)) && (!hideSus || !x.d.suspect)).sort(sorts[$('#fSort').value]);
   $('#rows').innerHTML = rows.map((x) => `<div class="row">
       <img src="${safe(x.d.image) || (x.c ? img(x.c) : PH)}" alt="" loading="lazy">
-      <div><a class="t" href="${safe(x.d.url)}" target="_blank" rel="noopener">${isNew(x.d) ? '<span class="new">NOUVEAU</span>' : ''}${x.d.suspect ? '<span class="warn">PRIX SUSPECT</span>' : ''}${x.d.unsure ? '<span class="warn" title="Le titre ne donne pas le numéro de la carte : vérifie que c\'est bien la bonne">NUMÉRO ?</span>' : ''}${x.underMax ? '<span class="okmax">≤ TON MAX</span>' : ''}${esc(x.d.title)}</a>
+      <div><a class="t" href="${safe(x.d.url)}" target="_blank" rel="noopener">${isNew(x.d) ? '<span class="new">NOUVEAU</span>' : ''}${x.d.suspect ? '<span class="warn">PRIX SUSPECT</span>' : ''}${x.d.unsure ? '<span class="warn" title="Le titre ne donne pas le numéro de la carte : vérifie que c\'est bien la bonne">NUMÉRO ?</span>' : ''}${x.underMax ? '<span class="okmax">≤ TON MAX</span>' : ''}${x.d.source === 'flux' ? '<span class="tag p">FLUX</span> ' : ''}${esc(x.d.title)}</a>
         <div class="m">${esc(x.d.site)}${x.d.location ? ' · ' + esc(x.d.location) : ''}${x.c ? ' · ' + esc(label(x.c)) + ' · cote ' + eur(x.r) : ''} · vue ${ago(x.d.firstSeen)}</div>
         ${marginHtml(x)}</div>
       <div class="r"><span class="num">${eur(x.d.price)}</span>${x.d.prevPrice ? `<s class="mute">${eur(x.d.prevPrice)}</s>` : ''}
-        <span class="bar" style="margin:0;gap:6px"><button class="sm" data-bought="${safe(x.d.url)}">Acheté</button><button class="sm ghost" data-hide="${safe(x.d.url)}">Masquer</button></span></div>
+        <span class="bar" style="margin:0;gap:6px">${x.d.source === 'flux' && x.d.card && !S.cards[x.d.cardKey]?.fav ? `<button class="sm ghost" data-watchcard="${safe(x.d.url)}">Surveiller</button>` : ''}<button class="sm" data-bought="${safe(x.d.url)}">Acheté</button><button class="sm ghost" data-hide="${safe(x.d.url)}">Masquer</button></span></div>
     </div>`).join('') || (all.length ? '<div class="empty">Aucune annonce ne correspond aux filtres. Essaie « Toutes les annonces ».</div>' : '');
 }
 
@@ -498,6 +508,11 @@ document.addEventListener('click', async (e) => {
       await api('/api/deals/hide', { method: 'POST', body: { url: x.d.url } }); S.deals = S.deals.filter((d) => d.url !== x.d.url);
       location.hash = 'ventes'; $('#tradeMsg').textContent = `Achat noté : ${tr.label} pour ${eur(tr.buyPrice)} tout compris.`; return render();
     }
+    if (t.dataset.watchcard) {
+      const d = S.deals.find((x) => x.url === t.dataset.watchcard);
+      const c = await api('/api/cards', { method: 'POST', body: { id: d.card.id, variant: d.card.variant, watch: true } });
+      S.cards[K(c)] = c; return render();
+    }
     if (t.dataset.sell) return openSell(t.dataset.sell);
     if (t.dataset.unsell) { const tr = S.trades.find((x) => x.id === t.dataset.unsell); Object.assign(tr, await api('/api/trades/' + tr.id, { method: 'PATCH', body: { sellPrice: null, sellFees: null, sellDate: null } })); return render(); }
     if (t.dataset.deltrade) {
@@ -513,7 +528,7 @@ document.addEventListener('click', async (e) => {
 ['#filter', '#sort', '#pct', '#fSite', '#fCard', '#fMin', '#fSort', '#fNew', '#fSus'].forEach((s) => $(s).addEventListener(s === '#filter' ? 'input' : 'change', render));
 
 $('#fees').addEventListener('change', async () => {
-  try { S.settings = await api('/api/settings', { method: 'PATCH', body: Object.fromEntries(new FormData($('#fees'))) }); $('#feesMsg').textContent = 'Frais enregistrés, marges recalculées.'; render(); }
+  try { S.settings = await api('/api/settings', { method: 'PATCH', body: { ...Object.fromEntries(new FormData($('#fees'))), feedOn: $('#fees').elements.feedOn.checked } }); $('#feesMsg').textContent = 'Frais enregistrés, marges recalculées.'; render(); }
   catch (e) { $('#feesMsg').textContent = 'Erreur : ' + e.message; }
 });
 

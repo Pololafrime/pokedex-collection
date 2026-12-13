@@ -80,6 +80,7 @@ sudo certbot --nginx -d pokemon.mondomaine.fr
 - **Marge nette** : chaque annonce affiche ce qu'elle rapporte vraiment (frais Vinted 5 % + 0,70 €, port, commission Cardmarket 5 %), réglable dans « Réglages des frais ». Le top 3 est classé par marge en €, sans les prix suspects.
 - **Surveillance** : « Surveiller » suit une carte sans la posséder (quantité 0). Cote perso et prix d'achat max par carte.
 - **Achats / ventes** : bouton « Acheté » sur une annonce, puis « Vendu… » ; bénéfice et rendement réels.
+- **Flux** (Réglages des frais → « Flux : toutes les nouvelles annonces ») : lit les dernières annonces Pokémon de Vinted toutes les N minutes, reconnaît la carte d'après le titre (nom FR/EN + « numéro/total », index TCGdex), calcule la marge et garde les annonces rentables (badge FLUX, expirent au bout de 24 h). Compte ~0,7 Mo de proxy par lecture.
 - **Sauvegardes** : copie quotidienne de `data.json` dans `backups/` (30 jours). Les suppressions sont tracées dans `journalctl -u pokedex`.
 
 ## Bons plans (Leboncoin / Vinted)

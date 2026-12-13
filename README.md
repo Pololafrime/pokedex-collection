@@ -70,10 +70,12 @@ sudo certbot --nginx -d pokemon.mondomaine.fr
 | `PORT` / `HOST` | `3000` / `127.0.0.1` | Écoute |
 | `REFRESH_HOURS` | `12` | Fréquence d'actualisation des prix |
 | `DATA_FILE` | `./data.json` | Emplacement des données |
+| `SCAN_MINUTES` | `5` | Intervalle du scan Vinted automatique (doublé à chaque échec, jusqu'à ×12) |
+| `SCAN` | (actif) | `off` pour couper le scan Vinted |
 
 ## Bons plans (Leboncoin / Vinted)
 
-Ces sites bloquent les robots : l'appli ne les interroge pas elle-même.
+Le serveur scanne **Vinted** tout seul toutes les ~5 min pour chaque favori (API interne du site ; contraire à ses conditions d'utilisation, l'IP du VPS peut être bloquée — l'état s'affiche dans l'onglet Annonces). Leboncoin bloque les serveurs : pas de scan automatique.
 - **Onglet Favoris** : un clic ouvre la recherche Leboncoin ou Vinted, avec un prix max fixé à X % de la cote.
 - **Onglet Annonces** : Claude scanne tes favoris (liste sur `/api/watchlist`) et envoie les annonces trouvées sur `/api/deals`. Elles sont fusionnées par URL, avec l'écart par rapport à la cote (moyenne 30 j) et les baisses de prix ; une annonce absente des scans depuis 3 jours disparaît. Envoi manuel possible :
 

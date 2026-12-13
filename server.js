@@ -109,6 +109,80 @@ function mergeDeals(list, now = Date.now()) {
   return added;
 }
 
+// ---------- scan Vinted automatique (API interne du site, comme son propre front) ----------
+const VINTED = process.env.VINTED_URL || 'https://www.vinted.fr';
+const SCAN_MINUTES = Math.max(+process.env.SCAN_MINUTES || 5, 2);
+const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const H = { 'User-Agent': UA, 'Accept-Language': 'fr-FR,fr;q=0.9' };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let vintedCookie = null;
+
+async function vintedSession() {
+  const r = await fetch(VINTED + '/', { headers: H });
+  const raw = r.headers.getSetCookie?.() ?? (r.headers.get('set-cookie') || '').split(/,(?=\s*[\w.-]+=)/);
+  vintedCookie = raw.map((c) => c.split(';')[0].trim()).filter(Boolean).join('; ');
+  if (!/access_token_web=/.test(vintedCookie)) throw new Error(`Vinted refuse la session (HTTP ${r.status}) — IP du VPS probablement bloquée`);
+}
+async function vintedSearch(text, priceTo) {
+  if (!vintedCookie) await vintedSession();
+  const qs = new URLSearchParams({ search_text: text, order: 'newest_first', per_page: '96', ...(priceTo ? { price_to: String(priceTo), currency: 'EUR' } : {}) });
+  for (let i = 0; i < 2; i++) {
+    const r = await fetch(`${VINTED}/api/v2/catalog/items?${qs}`, { headers: { ...H, Accept: 'application/json', Cookie: vintedCookie } });
+    if (r.status === 401 && i === 0) { await vintedSession(); continue; } // session expirée
+    if (!r.ok) throw new Error(`Vinted HTTP ${r.status}`);
+    return (await r.json()).items || [];
+  }
+  return [];
+}
+
+const norm = (s) => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const NOISE = /\b(lots?|booster|display|etb|coffret|proxy|fake|custom|classeur|pochette|sleeves?|jumbo|figurine|peluche|replique|reproduction)\b/;
+// Une annonce correspond à la carte si : tous les mots du nom, pas de bruit, pas un autre numéro, bonne variante.
+function matches(card, title) {
+  const t = norm(title);
+  if (NOISE.test(t)) return false;
+  const words = norm(card.name).replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length > 2);
+  if (!words.length || !words.every((w) => t.includes(w))) return false;
+  const n = parseInt(card.localId, 10), nums = [...t.matchAll(/(\d{1,3})\s*\/\s*\d{1,3}/g)].map((m) => +m[1]);
+  if (!isNaN(n) && nums.length && !nums.includes(n)) return false;
+  return (card.variant === 'reverse') === /\breverse\b/.test(t);
+}
+function toDeal(card, it) {
+  const price = typeof it.price === 'object' ? +it.price?.amount : +it.price;
+  const ref = card.price?.ref;
+  return { title: String(it.title || '').slice(0, 200), price, site: 'Vinted', cardKey: card.key || card.id,
+    url: httpsUrl(it.url) || `${VINTED}/items/${encodeURIComponent(it.id)}`, image: httpsUrl(it.photo?.url),
+    location: '', note: ref && price < ref * 0.2 ? 'prix suspect (contrefaçon ou autre carte ?)' : '' };
+}
+
+let scanTimer = null, scanning = false;
+async function scanVinted() {
+  if (scanning) return;
+  scanning = true; clearTimeout(scanTimer);
+  const favs = Object.values(db.cards).filter((c) => c.fav);
+  const st = db.scan = { ...(db.scan || {}), lastRun: new Date().toISOString(), favs: favs.length };
+  let added = 0;
+  try {
+    for (const c of favs) {
+      const q = `pokemon ${c.name.replace(/[☆★]/g, '')}${c.variant === 'reverse' ? ' reverse' : ''}`;
+      const items = await vintedSearch(q, c.price?.ref ? Math.ceil(c.price.ref * 1.5) : null);
+      added += mergeDeals(items.filter((it) => matches(c, it.title)).map((it) => toDeal(c, it)).filter((d) => d.price >= 0));
+      await sleep(3000 + Math.random() * 2000); // rythme humain entre deux recherches
+    }
+    Object.assign(st, { ok: true, error: null, backoff: 1, added });
+    db.dealsScannedAt = st.lastRun;
+  } catch (e) {
+    vintedCookie = null;
+    Object.assign(st, { ok: false, error: e.message, backoff: Math.min((st.backoff || 1) * 2, 12) }); // ralentit si bloqué
+    console.warn('scan Vinted', e.message);
+  }
+  const wait = SCAN_MINUTES * st.backoff * 6e4 * (0.8 + Math.random() * 0.4);
+  st.nextRun = new Date(Date.now() + wait).toISOString();
+  save();
+  scanning = false;
+  scanTimer = setTimeout(scanVinted, wait);
+}
+
 // ---------- HTTP ----------
 const send = (res, code, body, type = 'application/json; charset=utf-8') => {
   res.writeHead(code, { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff' });
@@ -146,7 +220,7 @@ async function handle(req, res) {
     return send(res, 200, fs.readFileSync(INDEX), 'text/html; charset=utf-8');
 
   if (req.method === 'GET' && p === '/api/state')
-    return send(res, 200, { ...db, refreshing });
+    return send(res, 200, { ...db, refreshing, scanning });
 
   // Liste à scanner (favoris) : utilisée par le scan planifié de Claude.
   if (req.method === 'GET' && p === '/api/watchlist')
@@ -228,6 +302,8 @@ async function handle(req, res) {
     return send(res, 200, { count: db.deals.length, added });
   }
 
+  if (req.method === 'POST' && p === '/api/scan') { scanVinted(); return send(res, 202, { started: true }); }
+
   if (req.method === 'POST' && p === '/api/deals/hide') {
     const u = httpsUrl((await readBody(req)).url);
     if (!u) return send(res, 400, { error: 'url invalide' });
@@ -248,6 +324,7 @@ if (require.main === module) {
   const due = stale || !db.lastRefresh || Date.now() - Date.parse(db.lastRefresh) > REFRESH_HOURS * 36e5;
   if (due) setTimeout(refreshAll, 5000);
   setInterval(refreshAll, REFRESH_HOURS * 36e5);
+  if (process.env.SCAN !== 'off') scanTimer = setTimeout(scanVinted, 15000);
 }
 
-module.exports = { pickPrice, applyPrice, mergeDeals, _db: () => db };
+module.exports = { pickPrice, applyPrice, mergeDeals, matches, _db: () => db };

@@ -125,7 +125,7 @@ summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:
   <section id="v-annonces" data-view class="hidden">
     <div class="bar" style="justify-content:space-between">
       <h2 style="font-size:32px">Meilleures annonces</h2>
-      <span id="scanInfo" class="mute"></span>
+      <span class="bar" style="margin:0"><span id="scanInfo" class="mute"></span><button class="ghost" id="scanNow">Scanner maintenant</button></span>
     </div>
     <div class="top3" id="top3"></div>
 
@@ -260,7 +260,13 @@ function gapHtml(x) {
 }
 
 function renderDeals(all) {
-  $('#scanInfo').textContent = S.dealsScannedAt ? `Dernier scan ${ago(S.dealsScannedAt)} · ${all.length} annonce(s) suivie(s)` : 'Aucun scan pour l\'instant.';
+  const sc = S.scan;
+  $('#scanInfo').textContent = S.scanning ? 'Scan Vinted en cours…'
+    : !sc ? 'Scan Vinted automatique : démarre quelques secondes après le lancement du serveur.'
+    : !sc.favs ? 'Scan Vinted automatique : ajoute des favoris (♡) pour qu\'ils soient surveillés.'
+    : sc.ok ? `Vinted scanné ${ago(sc.lastRun)} · ${sc.favs} favori(s) · ${all.length} annonce(s) · prochain scan ${new Date(sc.nextRun).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`
+    : `⚠️ Scan Vinted en échec : ${sc.error}`;
+  $('#scanInfo').className = sc && sc.ok === false ? 'down' : 'mute';
   const best = all.filter((x) => x.gap != null && x.gap < 0).sort((a, b) => a.gap - b.gap).slice(0, 3);
   $('#top3').innerHTML = best.map((x) => `<a class="hero" href="${safe(x.d.url)}" target="_blank" rel="noopener">
       <img src="${safe(x.d.image) || (x.c ? img(x.c) : PH)}" alt="" loading="lazy">
@@ -352,7 +358,11 @@ $('#refresh').onclick = async () => {
   const t = setInterval(async () => { await load(); if (!S.refreshing) clearInterval(t); }, 4000);
 };
 
-const showVersion = () => api('/api/version').then((v) => { $('#update').title = 'Version ' + v.version; }).catch(() => {});
+$('#scanNow').onclick = async () => {
+  await api('/api/scan', { method: 'POST' }); S.scanning = true; render();
+  const t = setInterval(async () => { await load(); if (!S.scanning) clearInterval(t); }, 4000);
+};
+const showVersion =() => api('/api/version').then((v) => { $('#update').title = 'Version ' + v.version; }).catch(() => {});
 showVersion();
 $('#update').onclick = async () => {
   const b = $('#update'); b.disabled = true; b.textContent = 'Mise à jour…';
@@ -396,7 +406,7 @@ $('#dealsImport').onclick = async () => {
 };
 
 load().catch((e) => { $('#gCollection').innerHTML = `<div class="empty">Impossible de charger : ${esc(e.message)}</div>`; });
-setInterval(() => { if (!$('#dlg').open) load().catch(() => {}); }, 2 * 60 * 1000); // annonces et prix rafraîchis toutes les 2 min
+setInterval(() => { if (!$('#dlg').open) load().catch(() => {}); }, 60 * 1000); // annonces rafraîchies chaque minute
 }
 </script>
 </body>

@@ -5,7 +5,17 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
-const { pickPrice } = require('./server');
+const { pickPrice, matches } = require('./server');
+
+const dra = { name: 'Dracaufeu VMAX', localId: '136', variant: 'normal' };
+assert.ok(matches(dra, 'Carte Pokémon DRACAUFEU vmax 136/189 FR'));
+assert.ok(matches(dra, 'Dracaufeu VMAX ténèbres embrasées'), 'numéro absent accepté');
+assert.ok(!matches(dra, 'Dracaufeu VMAX 020/189'), 'autre numéro = autre carte');
+assert.ok(!matches(dra, 'Lot de 10 cartes dont Dracaufeu VMAX'), 'lot exclu');
+assert.ok(!matches(dra, 'Dracaufeu VMAX 136/189 reverse'), 'reverse ≠ normale');
+assert.ok(matches({ ...dra, variant: 'reverse' }, 'Dracaufeu VMAX reverse 136'));
+assert.ok(matches({ name: 'Rayquaza ☆', localId: '107' }, 'Rayquaza gold star 107/107 EX Deoxys'));
+assert.ok(matches({ name: 'Pikachu', localId: '025' }, 'pikachu 25/165'), 'zéros en tête ignorés');
 
 const cm = { trend: 10, avg30: 8, avg7: 9, low: 5, 'trend-holo': 40, 'avg30-holo': 35 };
 assert.strictEqual(pickPrice(cm).ref, 8, 'normale = moyenne 30 j');
@@ -21,12 +31,21 @@ const card = (lang) => ({ id: 'swsh3-136', localId: '136', name: lang === 'fr' ?
 const mock = http.createServer((req, res) => {
   res.setHeader('Content-Type', 'application/json');
   if (req.url.startsWith('/fr/cards?name=')) return res.end(JSON.stringify([{ id: 'swsh3-136', localId: '136', name: 'Dracaufeu VMAX' }]));
+  if (req.url === '/') { res.setHeader('Set-Cookie', ['anon_id=1; Path=/', 'access_token_web=abc; Path=/; HttpOnly']); return res.end('<html>'); }
+  if (req.url.startsWith('/api/v2/catalog/items')) {
+    if (!/access_token_web=abc/.test(req.headers.cookie || '')) { res.statusCode = 401; return res.end('{}'); }
+    return res.end(JSON.stringify({ items: [
+      { id: 11, title: 'Dracaufeu VMAX reverse 136/189', price: { amount: '99.0', currency_code: 'EUR' }, url: 'https://www.vinted.fr/items/11-x', photo: { url: 'https://images1.vinted.net/a.jpg' } },
+      { id: 12, title: 'Lot Dracaufeu VMAX reverse', price: '20.0', url: 'https://www.vinted.fr/items/12' },
+      { id: 13, title: 'Dracaufeu VMAX 136/189', price: '50', url: 'https://www.vinted.fr/items/13' } ] }));
+  }
   if (req.url === '/fr/cards/swsh3-136') return res.end(JSON.stringify(card('fr')));
   if (req.url === '/en/cards/swsh3-136') return res.end(JSON.stringify(card('en')));
   res.statusCode = 404; res.end('{}');
 }).listen(0, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'poke-'));
-  const env = { ...process.env, PORT: '3917', APP_PASSWORD: 'secret', DATA_FILE: path.join(dir, 'data.json'), TCGDEX_API: `http://127.0.0.1:${mock.address().port}` };
+  const env = { ...process.env, PORT: '3917', APP_PASSWORD: 'secret', DATA_FILE: path.join(dir, 'data.json'), TCGDEX_API: `http://127.0.0.1:${mock.address().port}`,
+    VINTED_URL: `http://127.0.0.1:${mock.address().port}`, SCAN: 'off' };
   const srv = spawn(process.execPath, [path.join(__dirname, 'server.js')], { env, stdio: 'inherit' });
   await new Promise((r) => setTimeout(r, 600));
   const auth = { Authorization: 'Basic ' + Buffer.from('moi:secret').toString('base64'), 'Content-Type': 'application/json' };
@@ -59,6 +78,13 @@ const mock = http.createServer((req, res) => {
     [s] = await call('/api/deals/hide', { url: d1.url });
     [s, b] = await call('/api/deals', { deals: [d1] }); assert.deepStrictEqual([b.count, b.added], [1, 0], 'annonce masquée ne revient pas');
 
+    [s] = await call('/api/scan', {}); assert.strictEqual(s, 202);
+    await new Promise((r) => setTimeout(r, 6500));
+    [s, b] = await call('/api/state');
+    assert.ok(b.scan.ok, 'scan OK : ' + b.scan.error);
+    const v11 = b.deals.find((d) => d.url === 'https://www.vinted.fr/items/11-x');
+    assert.ok(v11 && v11.price === 99 && v11.cardKey === 'swsh3-136@reverse' && v11.image, 'annonce Vinted reconnue');
+    assert.ok(!b.deals.some((d) => /items\/1[23]$/.test(d.url)), 'lot et version normale écartés');
     const html = await fetch('http://127.0.0.1:3917/', { headers: auth }); assert.ok((await html.text()).includes('Meilleures annonces'));
     console.log('OK : tous les tests passent');
   } finally { srv.kill(); mock.close(); }

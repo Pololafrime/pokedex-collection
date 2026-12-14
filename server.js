@@ -466,13 +466,32 @@ function matches(card, title) {
   if (!nums.length) return 'unsure';
   return nums.includes(n) ? 'sure' : false;
 }
+// ---------- état de la carte ----------
+// Vinted ne donne qu'une échelle générique (pensée pour les vêtements) ; le titre précise souvent mieux.
+// Coefficients appliqués à la cote (prix moyen toutes ventes) pour estimer la revente, d'après les écarts habituels sur Cardmarket.
+const VINTED_STATES = [[/^neuf (avec|sans) etiquette$/, 'Neuf', 1], [/^tres bon etat$/, 'Très bon état', 0.9], [/^bon etat$/, 'Bon état', 0.75], [/^satisfaisant$/, 'Satisfaisant', 0.5]];
+const COND_BAD = /\b(abimee?s?|abime|pliee?s?|plie|pli|dechiree?s?|tachee?s?|taches?|rayee?s?|rayures?|jouee?s?|played|lp|mp|hp|poor|damaged|usee?s?|blanchiment|whitening|creased?|cornee?s?)\b/;
+const COND_MINT = /\b(mint|nm|near mint|parfait etat|sortie? (du |de )?booster|jamais jouee?)\b/;
+function vintedState(o, depth = 0) { // le champ d'état n'a pas de nom stable dans la page : on cherche la valeur
+  if (typeof o === 'string') { const t = norm(o).trim(); const m = VINTED_STATES.find(([re]) => re.test(t)); return m && [m[1], m[2]]; }
+  if (!o || typeof o !== 'object' || depth > 4) return null;
+  for (const v of Object.values(o)) { const r = vintedState(v, depth + 1); if (r) return r; }
+  return null;
+}
+function condition(it) {
+  const t = norm(it.title || ''), st = vintedState({ ...it, title: undefined });
+  if (COND_BAD.test(t)) return { label: 'Abîmée', factor: 0.45, from: 'titre' };
+  if (COND_MINT.test(t) && (!st || st[1] >= 0.9)) return { label: 'Mint', factor: 1, from: 'titre' };
+  return st ? { label: st[0], factor: st[1], from: 'vinted' } : null;
+}
+
 function toDeal(card, it) {
   const amt = (x) => (x == null ? NaN : +(typeof x === 'object' ? x.amount : x));
   const price = amt(it.price), fee = amt(it.serviceFee), ref = cote(card);
   const rel = typeof it.url === 'string' && it.url.startsWith('/') ? 'https://www.vinted.fr' + it.url : null;
   return { title: String(it.title || '').slice(0, 200), price, fee: Number.isFinite(fee) ? fee : null, site: 'Vinted', cardKey: card.key || card.id,
     url: httpsUrl(it.url) || rel || `https://www.vinted.fr/items/${encodeURIComponent(it.id)}`, image: httpsUrl(it.thumbnailUrl || it.photo?.url),
-    location: '', suspect: !!(ref && price < ref * 0.2), note: '' };
+    location: '', suspect: !!(ref && price < ref * 0.2), note: '', cond: condition(it) };
 }
 
 let scanTimer = null, scanning = false;
@@ -570,7 +589,7 @@ function inQuiet(now = new Date()) {
   const h = +new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: 'numeric', hourCycle: 'h23' }).formatToParts(now).find((x) => x.type === 'hour').value;
   return a < b ? h >= a && h < b : h >= a || h < b;
 }
-const netMargin = (ref, price, fee) => { const s = db.settings; return ref * (1 - s.sellFeePct / 100) - s.shipOut - (price + (fee ?? price * s.buyFeePct / 100 + s.buyFeeFixed) + s.shipIn); };
+const netMargin = (ref, price, fee, factor = 1) => { const s = db.settings; return ref * factor * (1 - s.sellFeePct / 100) - s.shipOut - (price + (fee ?? price * s.buyFeePct / 100 + s.buyFeeFixed) + s.shipIn); };
 
 let feedTimer = null, feeding = false;
 async function scanFeed(force = false) {
@@ -592,7 +611,7 @@ async function scanFeed(force = false) {
       if (!card) continue;
       identified++;
       const d = toDeal({ ...card, key: card.key }, it);
-      if (netMargin(card.price.ref, d.price, d.fee) > 0) kept.push({ ...d, source: 'flux', unsure: card.unsure, card });
+      if (netMargin(card.price.ref, d.price, d.fee, d.cond?.factor) > 0) kept.push({ ...d, source: 'flux', unsure: card.unsure, card });
     }
     const added = mergeDeals(kept);
     db.feedSeen = [...items.map((it) => String(it.id)), ...db.feedSeen || []].filter((v, i, a) => a.indexOf(v) === i).slice(0, 3000);
@@ -956,4 +975,4 @@ if (require.main === module) {
   backup(); setInterval(backup, 36e5);
 }
 
-module.exports = { parseImportRow, pickPrice, applyPrice, mergeDeals, matches, parseCatalog, identify, inQuiet, _db: () => db };
+module.exports = { condition, parseImportRow, pickPrice, applyPrice, mergeDeals, matches, parseCatalog, identify, inQuiet, _db: () => db };

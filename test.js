@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
-const { pickPrice, matches, inQuiet, _db } = require('./server');
+const { pickPrice, matches, inQuiet, condition, _db } = require('./server');
 { // pause nocturne (heure de Paris, plage qui passe minuit)
   Object.assign(_db().settings, { quietOn: true, quietStart: 1, quietEnd: 7 });
   assert.ok(inQuiet(new Date('2026-12-13T02:30:00Z')), '3 h 30 à Paris : pause'); assert.ok(!inQuiet(new Date('2026-12-13T09:00:00Z')), '10 h à Paris : actif');
@@ -35,6 +35,13 @@ assert.ok(matches({ name: 'Mew ex', nameEn: 'Mew ex', localId: '151', setTotal: 
 assert.ok(!matches(dra, 'Dracaufeu VMAX 136/189 PSA 10'), 'carte gradée exclue');
 assert.ok(!matches(dra, 'Carte Pokémon Dracaufeu VMAX - 136/189 - Nova 9,5') && !matches(dra, 'Dracaufeu VMAX 136/189 SFG 9'), 'gradations françaises exclues');
 
+// état : échelle Vinted (champ au nom variable) et mots du titre
+assert.deepStrictEqual(condition({ title: 'Dracaufeu', status: 'Bon état' }), { label: 'Bon état', factor: 0.75, from: 'vinted' });
+assert.strictEqual(condition({ title: 'Dracaufeu', itemBox: { second: 'Très bon état' } }).factor, 0.9, 'état trouvé dans un sous-objet');
+assert.strictEqual(condition({ title: 'Dracaufeu légèrement pliée', status: 'Très bon état' }).factor, 0.45, 'le titre « pliée » prime');
+assert.strictEqual(condition({ title: 'Dracaufeu NM sortie de booster', status: 'Très bon état' }).factor, 1, 'mint annoncé dans le titre');
+assert.strictEqual(condition({ title: 'Dracaufeu mint', status: 'Satisfaisant' }).factor, 0.5, 'mint contredit par l\'état Vinted : on garde le plus prudent');
+assert.strictEqual(condition({ title: 'Dracaufeu' }), null);
 const cm = { trend: 10, avg30: 8, avg7: 9, low: 5, 'trend-holo': 40, 'avg30-holo': 35 };
 assert.strictEqual(pickPrice(cm).ref, 8, 'normale = moyenne 30 j');
 assert.strictEqual(pickPrice(cm, 'reverse').ref, 35, 'reverse = champs -holo');

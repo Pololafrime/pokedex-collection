@@ -159,6 +159,8 @@ svg.spark{width:100%;height:80px;display:block;filter:drop-shadow(0 0 6px rgba(2
 button.xs{min-height:22px;padding:0 6px;font-size:10px;border-radius:6px;box-shadow:none}
 @media (max-width:600px){input,select,textarea{font-size:16px}}
 body.guest .adm{display:none!important}
+.tag.ok{background:rgba(57,255,156,.14);color:#7dffc0;border-color:rgba(57,255,156,.35)}
+.tag.bad{background:rgba(255,93,115,.16);color:#ff9aa8;border-color:rgba(255,93,115,.4)}
 
 /* ---------- Plus vivant : lumières qui dérivent, titre qui brille, entrées animées, cartes de valeur qui rayonnent ---------- */
 body::before{content:"";position:fixed;inset:-20%;z-index:-1;pointer-events:none;background:
@@ -413,11 +415,12 @@ const label = (c) => `${c.name} ${num(c)}${c.variant === 'reverse' ? ' reverse' 
 const tags = (c) => `${c.variant === 'reverse' ? '<span class="tag">Reverse</span> ' : ''}${c.lang === 'ja' ? '<span class="tag p">JAP</span>' : ''}`;
 const fee = () => S.settings;
 const buyCost = (p, f) => p + (f ?? p * fee().buyFeePct / 100 + fee().buyFeeFixed) + fee().shipIn; // prix payé tout compris (frais Vinted réels si connus)
-const resaleNet = (c) => { const r = ref(c); return r == null ? null : r * (1 - fee().sellFeePct / 100) - fee().shipOut; }; // encaissé à la revente
+const resaleNet = (c, k = 1) => { const r = ref(c); return r == null ? null : r * k * (1 - fee().sellFeePct / 100) - fee().shipOut; }; // encaissé à la revente (k : décote selon l'état)
 const enrich = (d) => {
-  const c = (d.cardKey && S.cards[d.cardKey]) || d.card, r = ref(c), cost = buyCost(d.price, d.fee), net = c && r != null ? resaleNet(c) - cost : null;
-  return { d, c, r, cost, net, roi: net != null ? net / cost : null, gap: r ? (d.price - r) / r : null, underMax: c?.maxBuy != null && d.price <= c.maxBuy };
+  const c = (d.cardKey && S.cards[d.cardKey]) || d.card, r = ref(c), k = d.cond?.factor ?? 1, cost = buyCost(d.price, d.fee), net = c && r != null ? resaleNet(c, k) - cost : null;
+  return { d, c, r, k, cost, net, roi: net != null ? net / cost : null, gap: r ? (d.price - r) / r : null, underMax: c?.maxBuy != null && d.price <= c.maxBuy };
 };
+const condTag = (d) => !d.cond ? '' : `<span class="tag ${d.cond.factor >= 0.9 ? 'ok' : d.cond.factor >= 0.7 ? '' : 'bad'}" title="État ${d.cond.from === 'titre' ? 'lu dans le titre' : 'indiqué sur Vinted'} : revente estimée à ${Math.round(d.cond.factor * 100)} % de la cote">${esc(d.cond.label)}${d.cond.factor < 1 ? ' −' + Math.round((1 - d.cond.factor) * 100) + ' %' : ''}</span> `;
 const ago = (iso) => { const h = (Date.now() - Date.parse(iso)) / 36e5; return h < 1 / 60 ? 'à l\'instant' : h < 1 ? `il y a ${Math.round(h * 60)} min` : h < 24 ? `il y a ${Math.floor(h)} h` : `il y a ${Math.floor(h / 24)} j`; };
 // « NOUVEAU » : annonce de moins de 24 h que tu n'as pas encore survolée (ou touchée sur mobile).
 const seenUrls = new Set(store.get('seenUrls', []));
@@ -482,7 +485,7 @@ function render() {
   sel.innerHTML = '<option value="">Toutes les cartes</option>' + [...names].map(([k, c]) => `<option value="${esc(k)}"${k === cur ? ' selected' : ''}>${esc(label(c))}</option>`).join('');
   const fe = $('#fees');
   for (const [k, v] of Object.entries(fee())) if (fe.elements[k] && document.activeElement !== fe.elements[k]) fe.elements[k][fe.elements[k].type === 'checkbox' ? 'checked' : 'value'] = v;
-  $('#feeLine').textContent = `Marge nette = cote × (1 − ${fee().sellFeePct} % commission) − ${eur(fee().shipOut)} de port à la revente, moins le prix payé + frais Vinted (réels quand Vinted les affiche, sinon ${fee().buyFeePct} % + ${eur(fee().buyFeeFixed)}) + ${eur(fee().shipIn)} de port.`;
+  $('#feeLine').textContent = `Marge nette = cote × décote d'état (Neuf ou mint 100 %, très bon état 90 %, bon état 75 %, satisfaisant 50 %, abîmée 45 %) × (1 − ${fee().sellFeePct} % commission) − ${eur(fee().shipOut)} de port à la revente, moins le prix payé + frais Vinted (réels quand Vinted les affiche, sinon ${fee().buyFeePct} % + ${eur(fee().buyFeeFixed)}) + ${eur(fee().shipIn)} de port.`;
   const T = S.traffic && S.traffic.month === today().slice(0, 7) ? S.traffic : null, favs = Object.values(S.cards).filter((c) => c.fav).length;
   const per = T && T.searches ? T.bytes / T.searches : 750e3; // ~0,75 Mo par recherche mesurés sur vinted.fr
   const qh = fee().quietOn && fee().quietStart !== fee().quietEnd ? (fee().quietEnd - fee().quietStart + 24) % 24 : 0, active = 1 - qh / 24;
@@ -576,7 +579,7 @@ function renderDeals(all) {
       <div><div class="pct">${sgn(x.net)}</div>
         <div class="t">${isNew(x.d) ? '<span class="new">NOUVEAU</span>' : ''}${esc(x.d.title)}</div>
         <small>${eur(x.d.price)} sur ${esc(x.d.site)} · ${eur(x.cost)} tout compris</small>
-        <small>Revente ≈ ${eur(resaleNet(x.c))} net · rendement ${(x.roi * 100).toFixed(0)} %</small></div></a>`).join('')
+        <small>Revente ≈ ${eur(resaleNet(x.c, x.k))} net · rendement ${(x.roi * 100).toFixed(0)} %</small></div></a>`).join('')
     || `<div class="empty" style="grid-column:1/-1">${Object.values(S.cards).some((c) => c.fav) ? 'Aucune annonce rentable pour l\'instant, frais compris. Le scan continue toutes les ${fee().scanMinutes} minutes.' : 'Surveille des cartes (onglet « + Ajouter », bouton « Surveiller ») : le serveur scannera Vinted pour toi.'}</div>`;
 
   const site = $('#fSite').value, card = $('#fCard').value, min = $('#fMin').value, age = +$('#fAge').value, hideSus = $('#fSus').checked;
@@ -586,7 +589,7 @@ function renderDeals(all) {
     && (!age || Date.now() - Date.parse(x.d.firstSeen) < age * 36e5) && (!hideSus || !x.d.suspect)).sort(sorts[$('#fSort').value]);
   $('#rows').innerHTML = rows.map((x) => `<div class="row">
       <img src="${safe(x.d.image) || (x.c ? img(x.c) : PH)}" alt="" loading="lazy">
-      <div><a class="t" href="${safe(x.d.url)}" target="_blank" rel="noopener">${isNew(x.d) ? '<span class="new">NOUVEAU</span>' : ''}${x.d.suspect ? '<span class="warn">PRIX SUSPECT</span>' : ''}${x.d.unsure ? '<span class="warn" title="Le titre ne donne pas le numéro de la carte : vérifie que c\'est bien la bonne">NUMÉRO ?</span>' : ''}${x.underMax ? '<span class="okmax">≤ TON MAX</span>' : ''}${x.d.source === 'flux' ? '<span class="tag p">FLUX</span> ' : ''}${esc(x.d.title)}</a>
+      <div><a class="t" href="${safe(x.d.url)}" target="_blank" rel="noopener">${isNew(x.d) ? '<span class="new">NOUVEAU</span>' : ''}${x.d.suspect ? '<span class="warn">PRIX SUSPECT</span>' : ''}${x.d.unsure ? '<span class="warn" title="Le titre ne donne pas le numéro de la carte : vérifie que c\'est bien la bonne">NUMÉRO ?</span>' : ''}${x.underMax ? '<span class="okmax">≤ TON MAX</span>' : ''}${x.d.source === 'flux' ? '<span class="tag p">FLUX</span> ' : ''}${condTag(x.d)}${esc(x.d.title)}</a>
         <div class="m">${esc(x.d.site)}${x.d.location ? ' · ' + esc(x.d.location) : ''}${x.c ? ' · ' + esc(label(x.c)) + ' · cote ' + eur(x.r) : ''} · vue ${ago(x.d.firstSeen)}</div>
         ${marginHtml(x)}</div>
       <div class="r"><span class="num">${eur(x.d.price)}</span>${x.d.prevPrice ? `<s class="mute">${eur(x.d.prevPrice)}</s>` : ''}
